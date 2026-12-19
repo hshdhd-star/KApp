@@ -109,7 +109,9 @@ import com.example.ui.components.PhotoThumbnail
 import com.example.ui.components.SelectionCircleBadge
 import com.example.ui.components.dragReorderItem
 import com.example.ui.components.gridLongPressReorder
+import com.example.ui.components.pinchGridZoom
 import com.example.ui.components.rememberActiveVideoPreviewIds
+import com.example.ui.components.rememberPinchGridZoomState
 import com.example.ui.components.swapByKey
 import com.example.ui.theme.parseAccentColor
 
@@ -200,6 +202,7 @@ fun KpopGroupDetailScreen(
   }
 
   val useThreeCols = showingHidden || showingTeamPhotos
+  val photoZoomState = rememberPinchGridZoomState(initialColumns = 3, minColumns = 2, maxColumns = 5)
   val groupGridState = rememberLazyGridState()
   val activeGroupVideoPool = remember(showingHidden, showingTeamPhotos, filteredGroupHidden, filteredTeamPhotos) {
     when {
@@ -234,14 +237,16 @@ fun KpopGroupDetailScreen(
   }
 
   Box(modifier = modifier.fillMaxSize()) {
+    val photoSpacing = if (photoZoomState.columns >= 4) 4.dp else 6.dp
     LazyVerticalGrid(
       state = groupGridState,
-      columns = GridCells.Fixed(if (useThreeCols) 3 else 2),
+      columns = GridCells.Fixed(if (useThreeCols) photoZoomState.columns else 2),
       contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 104.dp),
-      horizontalArrangement = Arrangement.spacedBy(if (useThreeCols) 6.dp else 12.dp),
-      verticalArrangement = Arrangement.spacedBy(if (useThreeCols) 6.dp else 12.dp),
+      horizontalArrangement = Arrangement.spacedBy(if (useThreeCols) photoSpacing else 12.dp),
+      verticalArrangement = Arrangement.spacedBy(if (useThreeCols) photoSpacing else 12.dp),
       modifier = Modifier
         .fillMaxSize()
+        .pinchGridZoom(photoZoomState, enabled = useThreeCols, haptic = haptic)
         .gridLongPressReorder(memberDragState, enabled = canReorderMembers),
     ) {
       item(span = { GridItemSpan(maxLineSpan) }, key = "kpop_group_hero") {
@@ -760,6 +765,7 @@ fun KpopMemberDetailScreen(
   }
 
   val memberGridState = rememberLazyGridState()
+  val memberZoomState = rememberPinchGridZoomState(initialColumns = 3, minColumns = 2, maxColumns = 5)
   val activeMemberVideoIds by rememberActiveVideoPreviewIds(
     gridState = memberGridState,
     items = if (showingHidden) filteredHidden else filteredVisible,
@@ -767,13 +773,16 @@ fun KpopMemberDetailScreen(
   )
 
   Box(modifier = modifier.fillMaxSize()) {
+    val memberSpacing = if (memberZoomState.columns >= 4) 4.dp else 6.dp
     LazyVerticalGrid(
       state = memberGridState,
-      columns = GridCells.Fixed(3),
+      columns = GridCells.Fixed(memberZoomState.columns),
       contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 104.dp),
-      horizontalArrangement = Arrangement.spacedBy(6.dp),
-      verticalArrangement = Arrangement.spacedBy(6.dp),
-      modifier = Modifier.fillMaxSize(),
+      horizontalArrangement = Arrangement.spacedBy(memberSpacing),
+      verticalArrangement = Arrangement.spacedBy(memberSpacing),
+      modifier = Modifier
+        .fillMaxSize()
+        .pinchGridZoom(memberZoomState, enabled = !isLockedHidden, haptic = haptic),
     ) {
       item(span = { GridItemSpan(maxLineSpan) }, key = "member_header") {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1158,6 +1167,7 @@ fun KpopSubUnitDetailScreen(
   }
 
   val subUnitGridState = rememberLazyGridState()
+  val subUnitZoomState = rememberPinchGridZoomState(initialColumns = 3, minColumns = 2, maxColumns = 5)
   val activeSubUnitVideoIds by rememberActiveVideoPreviewIds(
     gridState = subUnitGridState,
     items = if (showingHidden) filteredHidden else filteredVisible,
@@ -1165,13 +1175,16 @@ fun KpopSubUnitDetailScreen(
   )
 
   Box(modifier = modifier.fillMaxSize()) {
+    val subUnitSpacing = if (subUnitZoomState.columns >= 4) 4.dp else 6.dp
     LazyVerticalGrid(
       state = subUnitGridState,
-      columns = GridCells.Fixed(3),
+      columns = GridCells.Fixed(subUnitZoomState.columns),
       contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 104.dp),
-      horizontalArrangement = Arrangement.spacedBy(6.dp),
-      verticalArrangement = Arrangement.spacedBy(6.dp),
-      modifier = Modifier.fillMaxSize(),
+      horizontalArrangement = Arrangement.spacedBy(subUnitSpacing),
+      verticalArrangement = Arrangement.spacedBy(subUnitSpacing),
+      modifier = Modifier
+        .fillMaxSize()
+        .pinchGridZoom(subUnitZoomState, enabled = !isLockedHidden, haptic = haptic),
     ) {
       item(span = { GridItemSpan(maxLineSpan) }, key = "subunit_header") {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {

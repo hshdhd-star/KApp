@@ -58,6 +58,8 @@ import androidx.compose.ui.unit.dp
 import com.example.data.GalleryLibraryState
 import com.example.ui.components.PhotoThumbnail
 import com.example.ui.components.SelectionCircleBadge
+import com.example.ui.components.pinchGridZoom
+import com.example.ui.components.rememberPinchGridZoomState
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -111,13 +113,18 @@ fun HiddenVaultScreen(
   }
   val flatIds = remember(filtered) { filtered.map { it.id } }
 
+  val hiddenZoomState = rememberPinchGridZoomState(initialColumns = 3, minColumns = 2, maxColumns = 5)
+  val hiddenSpacing = if (hiddenZoomState.columns >= 4) 4.dp else 6.dp
+
   Box(modifier = modifier.fillMaxSize()) {
     LazyVerticalGrid(
-      columns = GridCells.Fixed(3),
+      columns = GridCells.Fixed(hiddenZoomState.columns),
       contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 104.dp),
-      horizontalArrangement = Arrangement.spacedBy(6.dp),
-      verticalArrangement = Arrangement.spacedBy(6.dp),
-      modifier = Modifier.fillMaxSize(),
+      horizontalArrangement = Arrangement.spacedBy(hiddenSpacing),
+      verticalArrangement = Arrangement.spacedBy(hiddenSpacing),
+      modifier = Modifier
+        .fillMaxSize()
+        .pinchGridZoom(hiddenZoomState, enabled = !hasVaultPin || isVaultUnlocked, haptic = haptic),
     ) {
       item(span = { GridItemSpan(maxLineSpan) }, key = "vault_header") {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {

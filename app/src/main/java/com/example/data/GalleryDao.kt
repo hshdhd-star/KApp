@@ -61,6 +61,15 @@ interface GalleryDao {
   @Query("SELECT uriString FROM photos WHERE uriString IS NOT NULL")
   suspend fun getExistingPhotoUris(): List<String>
 
+  @Query("SELECT contentHash FROM photos WHERE contentHash IS NOT NULL")
+  suspend fun getExistingPhotoHashes(): List<String>
+
+  @Query("SELECT * FROM photos WHERE contentHash IS NULL AND uriString IS NOT NULL")
+  suspend fun getPhotosMissingHash(): List<PhotoEntity>
+
+  @Query("UPDATE photos SET contentHash = :hash WHERE id = :photoId")
+  suspend fun updatePhotoContentHash(photoId: Long, hash: String)
+
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   suspend fun insertPhoto(photo: PhotoEntity): Long
 

@@ -40,7 +40,10 @@ data class AlbumEntity(
   val kpopRole: String? = null, // "TEAM", "SUBUNIT", "MEMBER", or null
 )
 
-@Entity(tableName = "photos")
+@Entity(
+  tableName = "photos",
+  indices = [Index("contentHash")],
+)
 data class PhotoEntity(
   @PrimaryKey(autoGenerate = true) val id: Long = 0,
   val uriString: String? = null,
@@ -54,6 +57,7 @@ data class PhotoEntity(
   val isHidden: Boolean = false,
   val kpopGroupId: Long? = null,
   val kpopMemberId: Long? = null,
+  val contentHash: String? = null,
 )
 
 @Entity(tableName = "kpop_groups")

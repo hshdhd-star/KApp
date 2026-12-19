@@ -142,6 +142,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
   init {
     viewModelScope.launch {
       repository.backfillMissingKpopAlbums()
+      repository.backfillMissingContentHashes(getApplication())
     }
   }
 
@@ -614,7 +615,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
   ) {
     if (uris.isEmpty()) return
     viewModelScope.launch {
-      val ids = repository.importDevicePhotos(
+      val result = repository.importDevicePhotos(
         context = getApplication(),
         uris = uris,
         targetAlbumId = targetAlbumId,
@@ -622,16 +623,31 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         kpopMemberId = kpopMemberId,
         markHidden = markHidden,
       )
-      if (ids.isNotEmpty()) {
-        val msg = when {
-          markHidden -> "Added ${ids.size} ${if (ids.size == 1) "photo" else "photos"} to Hidden"
-          kpopMemberId != null -> "Added ${ids.size} ${if (ids.size == 1) "photo" else "photos"} to member"
-          kpopGroupId != null -> "Added ${ids.size} ${if (ids.size == 1) "photo" else "photos"} to group"
-          targetAlbumId != null -> "Added ${ids.size} ${if (ids.size == 1) "photo" else "photos"} from device"
-          else -> "Loaded ${ids.size} on-device ${if (ids.size == 1) "photo" else "photos"}"
-        }
+      val addedCount = result.addedIds.size
+      val skipped = result.skippedDuplicates
+      val msg = when {
+        addedCount > 0 && skipped > 0 ->
+          "Added $addedCount ${if (addedCount == 1) "item" else "items"} ($skipped ${if (skipped == 1) "duplicate" else "duplicates"} skipped)"
+        addedCount > 0 && markHidden ->
+          "Added $addedCount ${if (addedCount == 1) "item" else "items"} to Hidden"
+        addedCount > 0 && kpopMemberId != null ->
+          "Added $addedCount ${if (addedCount == 1) "item" else "items"} to member"
+        addedCount > 0 && kpopGroupId != null ->
+          "Added $addedCount ${if (addedCount == 1) "item" else "items"} to group"
+        addedCount > 0 && targetAlbumId != null ->
+          "Added $addedCount ${if (addedCount == 1) "item" else "items"} from device"
+        addedCount > 0 ->
+          "Loaded $addedCount on-device ${if (addedCount == 1) "item" else "items"}"
+        skipped > 0 ->
+          if (skipped == 1) "Duplicate already in Folio — skipped"
+          else "All $skipped items are already in Folio"
+        else -> null
+      }
+      if (msg != null) {
         _snackbarEvents.tryEmit(SnackbarEvent(msg))
-        onImported?.invoke(ids)
+      }
+      if (result.addedIds.isNotEmpty()) {
+        onImported?.invoke(result.addedIds)
       }
     }
   }

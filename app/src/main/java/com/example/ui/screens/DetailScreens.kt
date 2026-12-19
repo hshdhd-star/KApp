@@ -87,6 +87,8 @@ import com.example.ui.components.AccentColorPickerRow
 import com.example.ui.components.AlbumTileCard
 import com.example.ui.components.PhotoThumbnail
 import com.example.ui.components.SelectionCircleBadge
+import com.example.ui.components.pinchGridZoom
+import com.example.ui.components.rememberPinchGridZoomState
 import com.example.ui.theme.parseAccentColor
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -440,13 +442,18 @@ fun AlbumDetailScreen(
     allLibraryPhotos.filter { it.id !in photoIds }
   }
 
+  val albumZoomState = rememberPinchGridZoomState(initialColumns = 3, minColumns = 2, maxColumns = 5)
+  val albumSpacing = if (albumZoomState.columns >= 4) 4.dp else 6.dp
+
   Box(modifier = modifier.fillMaxSize()) {
     LazyVerticalGrid(
-      columns = GridCells.Fixed(3),
+      columns = GridCells.Fixed(albumZoomState.columns),
       contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 104.dp),
-      horizontalArrangement = Arrangement.spacedBy(6.dp),
-      verticalArrangement = Arrangement.spacedBy(6.dp),
-      modifier = Modifier.fillMaxSize(),
+      horizontalArrangement = Arrangement.spacedBy(albumSpacing),
+      verticalArrangement = Arrangement.spacedBy(albumSpacing),
+      modifier = Modifier
+        .fillMaxSize()
+        .pinchGridZoom(albumZoomState, haptic = haptic),
     ) {
       item(span = { GridItemSpan(maxLineSpan) }, key = "album_hero") {
         Column(

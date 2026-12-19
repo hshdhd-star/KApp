@@ -105,7 +105,9 @@ import com.example.data.sortPhotosByOrder
 import com.example.ui.components.MutedVideoPreview
 import com.example.ui.components.PhotoThumbnail
 import com.example.ui.components.SelectionCircleBadge
+import com.example.ui.components.pinchGridZoom
 import com.example.ui.components.rememberActiveVideoPreviewIds
+import com.example.ui.components.rememberPinchGridZoomState
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -1035,19 +1037,23 @@ fun OrganizeScreen(
           }
         } else {
           val organizeGridState = rememberLazyGridState()
+          val organizeZoomState = rememberPinchGridZoomState(initialColumns = 3, minColumns = 2, maxColumns = 5)
+          val organizeSpacing = if (organizeZoomState.columns >= 4) 4.dp else 6.dp
           val activeOrganizeVideoIds by rememberActiveVideoPreviewIds(organizeGridState, sourcePhotos, maxConcurrent = 4)
 
           LazyVerticalGrid(
             state = organizeGridState,
-            columns = GridCells.Fixed(3),
+            columns = GridCells.Fixed(organizeZoomState.columns),
             contentPadding = PaddingValues(
               start = 14.dp,
               end = 14.dp,
               bottom = if (selectedPhotoIds.isNotEmpty()) 128.dp else 104.dp,
             ),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(organizeSpacing),
+            verticalArrangement = Arrangement.spacedBy(organizeSpacing),
+            modifier = Modifier
+              .weight(1f)
+              .pinchGridZoom(organizeZoomState, haptic = haptic),
           ) {
             item(span = { GridItemSpan(maxLineSpan) }, key = "grid_hint") {
               Text(
@@ -1271,7 +1277,7 @@ private fun BatchFolderCard(
         .clip(RoundedCornerShape(18.dp))
         .background(MaterialTheme.colorScheme.surfaceContainerHigh),
     ) {
-      val cover = folder.photos.firstOrNull()
+      val cover = remember(folder.photos) { folder.photos.maxByOrNull { it.dateTaken } }
       if (cover != null) {
         PhotoThumbnail(
           photo = cover,

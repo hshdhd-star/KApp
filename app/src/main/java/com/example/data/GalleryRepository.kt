@@ -1,11 +1,13 @@
 package com.example.data
 
+import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import androidx.room.withTransaction
+import java.security.MessageDigest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -152,7 +154,6 @@ class GalleryRepository(
         .distinctBy { it.id }
         .sortedByDescending { it.dateTaken }
       val cover = kGroup.coverPhotoId?.let { visiblePhotosById[it] }
-        ?: teamVisible.firstOrNull()
         ?: allGroupVisible.firstOrNull()
 
       KpopGroupSummary(
@@ -209,7 +210,7 @@ class GalleryRepository(
         name = name.trim(),
         groupId = resolvedGroupId,
         accentHex = accentHex,
-        coverPhotoId = photoIds.firstOrNull(),
+        coverPhotoId = null,
         categoryTag = categoryTag,
         sortOrder = dao.getAlbumsSnapshot().size,
       )
@@ -275,14 +276,12 @@ class GalleryRepository(
     dao.updatePhoto(existing.copy(title = title.trim().ifEmpty { existing.title }, note = note.trim()))
   }
 
-  suspend fun addPhotosToAlbum(albumId: Long, photoIds: List<Long>) {
-    if (photoIds.isEmpty()) return
+  suspend fun addPhotosToAlbum(albumId: Long, photoIds: List<Long>) = database.withTransaction {
+    if (photoIds.isEmpty()) return@withTransaction
+    val distinct = photoIds.distinct()
+    dao.removeAllAlbumRefsForPhotos(distinct)
     val now = System.currentTimeMillis()
-    dao.insertCrossRefs(photoIds.distinct().map { AlbumPhotoCrossRef(albumId, it, now) })
-    val album = dao.getAlbumById(albumId)
-    if (album != null && album.coverPhotoId == null) {
-      dao.updateAlbum(album.copy(coverPhotoId = photoIds.first()))
-    }
+    dao.insertCrossRefs(distinct.map { AlbumPhotoCrossRef(albumId, it, now) })
   }
 
   suspend fun removePhotosFromAlbum(albumId: Long, photoIds: List<Long>) {
@@ -295,6 +294,37 @@ class GalleryRepository(
     dao.deletePhotosByIds(photoIds)
   }
 
+  suspend fun backfillMissingContentHashes(context: Context) = withContext(Dispatchers.IO) {
+    val resolver = context.contentResolver
+    val missing = dao.getPhotosMissingHash()
+    missing.forEach { photo ->
+      val uriStr = photo.uriString ?: return@forEach
+      val uri = runCatching { Uri.parse(uriStr) }.getOrNull() ?: return@forEach
+      val hash = computeUriSha256(resolver, uri) ?: return@forEach
+      dao.updatePhotoContentHash(photo.id, hash)
+    }
+  }
+
+  private fun computeUriSha256(resolver: ContentResolver, uri: Uri): String? {
+    return try {
+      val digest = MessageDigest.getInstance("SHA-256")
+      val buffer = ByteArray(32 * 1024)
+      var totalRead = 0L
+      resolver.openInputStream(uri)?.use { stream ->
+        while (true) {
+          val read = stream.read(buffer)
+          if (read <= 0) break
+          digest.update(buffer, 0, read)
+          totalRead += read
+        }
+      } ?: return null
+      if (totalRead == 0L) return null
+      digest.digest().joinToString("") { "%02x".format(it) }
+    } catch (_: Exception) {
+      null
+    }
+  }
+
   suspend fun importDevicePhotos(
     context: Context,
     uris: List<Uri>,
@@ -302,11 +332,15 @@ class GalleryRepository(
     kpopGroupId: Long? = null,
     kpopMemberId: Long? = null,
     markHidden: Boolean = false,
-  ): List<Long> = withContext(Dispatchers.IO) {
-    if (uris.isEmpty()) return@withContext emptyList()
+  ): FolderImportResult = withContext(Dispatchers.IO) {
+    if (uris.isEmpty()) return@withContext FolderImportResult(emptyList(), 0)
     val resolver = context.contentResolver
     val now = System.currentTimeMillis()
     val insertedIds = mutableListOf<Long>()
+    val existingUris = dao.getExistingPhotoUris().toMutableSet()
+    val existingHashes = dao.getExistingPhotoHashes().toMutableSet()
+    var skippedDuplicates = 0
+    val videoExts = setOf("mp4", "mkv", "mov", "webm", "3gp", "avi", "m4v")
 
     uris.forEachIndexed { index, uri ->
       try {
@@ -317,6 +351,19 @@ class GalleryRepository(
         // Ignore gracefully
       }
 
+      val uriStr = uri.toString()
+      if (uriStr in existingUris) {
+        skippedDuplicates++
+        return@forEachIndexed
+      }
+
+      val contentHash = computeUriSha256(resolver, uri)
+      if (contentHash != null && contentHash in existingHashes) {
+        skippedDuplicates++
+        return@forEachIndexed
+      }
+
+      var rawFileName: String? = null
       var displayName = "Photo ${index + 1}"
       var sizeLabel = "Device"
       try {
@@ -325,7 +372,8 @@ class GalleryRepository(
             val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
             val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
             if (nameIdx >= 0) {
-              cursor.getString(nameIdx)?.substringBeforeLast('.')?.takeIf { it.isNotBlank() }?.let {
+              rawFileName = cursor.getString(nameIdx)
+              rawFileName?.substringBeforeLast('.')?.takeIf { it.isNotBlank() }?.let {
                 displayName = it.replace('_', ' ').replace('-', ' ').trim()
               }
             }
@@ -339,15 +387,22 @@ class GalleryRepository(
         // Fallback label already set
       }
 
+      val ext = rawFileName?.substringAfterLast('.', "")?.lowercase().orEmpty()
       val isVideo = try {
-        resolver.getType(uri)?.startsWith("video/") == true
+        resolver.getType(uri)?.startsWith("video/") == true || ext in videoExts
       } catch (_: Exception) {
-        false
+        ext in videoExts
       }
+      if (isVideo && displayName == "Photo ${index + 1}") {
+        displayName = "Video ${index + 1}"
+      }
+
+      existingUris += uriStr
+      if (contentHash != null) existingHashes += contentHash
 
       val id = dao.insertPhoto(
         PhotoEntity(
-          uriString = uri.toString(),
+          uriString = uriStr,
           drawableResName = null,
           title = displayName,
           dateTaken = now - (index * 1000L),
@@ -356,6 +411,7 @@ class GalleryRepository(
           isHidden = markHidden,
           kpopGroupId = kpopGroupId,
           kpopMemberId = kpopMemberId,
+          contentHash = contentHash,
         )
       )
       insertedIds += id
@@ -364,7 +420,7 @@ class GalleryRepository(
     if (targetAlbumId != null && insertedIds.isNotEmpty()) {
       addPhotosToAlbum(targetAlbumId, insertedIds)
     }
-    insertedIds
+    FolderImportResult(insertedIds, skippedDuplicates)
   }
 
   suspend fun importDeviceFolder(
@@ -458,10 +514,17 @@ class GalleryRepository(
       return@withContext FolderImportResult(emptyList(), skippedDuplicates)
     }
 
+    val existingHashes = dao.getExistingPhotoHashes().toMutableSet()
     val now = System.currentTimeMillis()
     val insertedIds = mutableListOf<Long>()
     discovered.forEachIndexed { index, (docUri, displayName, meta) ->
       val (sizeBytes, isVideo) = meta
+      val contentHash = computeUriSha256(resolver, docUri)
+      if (contentHash != null && contentHash in existingHashes) {
+        skippedDuplicates++
+        return@forEachIndexed
+      }
+      if (contentHash != null) existingHashes += contentHash
       val id = dao.insertPhoto(
         PhotoEntity(
           uriString = docUri.toString(),
@@ -471,6 +534,7 @@ class GalleryRepository(
           sizeLabel = if (sizeBytes > 0L) formatFileSize(sizeBytes) else "Device",
           dimensionsLabel = if (isVideo) "Video" else "Original",
           isHidden = markHidden,
+          contentHash = contentHash,
         )
       )
       insertedIds += id
@@ -527,10 +591,6 @@ class GalleryRepository(
     dao.removeAllAlbumRefsForPhotos(distinct)
     val now = System.currentTimeMillis()
     dao.insertCrossRefs(distinct.map { AlbumPhotoCrossRef(targetAlbumId, it, now) })
-    val album = dao.getAlbumById(targetAlbumId)
-    if (album != null && album.coverPhotoId == null) {
-      dao.updateAlbum(album.copy(coverPhotoId = distinct.first()))
-    }
     if (markHidden != null) {
       dao.setPhotosHidden(distinct, markHidden)
     }

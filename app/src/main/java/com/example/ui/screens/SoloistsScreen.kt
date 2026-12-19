@@ -107,7 +107,9 @@ import com.example.ui.components.KpopGroupAlbumCard
 import com.example.ui.components.MediaTypeFilterMenuButton
 import com.example.ui.components.dragReorderItem
 import com.example.ui.components.gridLongPressReorder
+import com.example.ui.components.pinchGridZoom
 import com.example.ui.components.rememberActiveVideoPreviewIds
+import com.example.ui.components.rememberPinchGridZoomState
 import com.example.ui.components.swapByKey
 
 @Composable
@@ -528,15 +530,19 @@ fun SoloistDetailScreen(
   }
   val activeItems = if (showingHidden) filteredHidden else filteredVisible
   val activeVideoIds by rememberActiveVideoPreviewIds(gridState, activeItems, maxConcurrent = 4)
+  val soloistZoomState = rememberPinchGridZoomState(initialColumns = 3, minColumns = 2, maxColumns = 5)
+  val soloistSpacing = if (soloistZoomState.columns >= 4) 4.dp else 6.dp
 
   Box(modifier = modifier.fillMaxSize()) {
     LazyVerticalGrid(
       state = gridState,
-      columns = GridCells.Fixed(3),
+      columns = GridCells.Fixed(soloistZoomState.columns),
       contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 104.dp),
-      horizontalArrangement = Arrangement.spacedBy(6.dp),
-      verticalArrangement = Arrangement.spacedBy(6.dp),
-      modifier = Modifier.fillMaxSize(),
+      horizontalArrangement = Arrangement.spacedBy(soloistSpacing),
+      verticalArrangement = Arrangement.spacedBy(soloistSpacing),
+      modifier = Modifier
+        .fillMaxSize()
+        .pinchGridZoom(soloistZoomState, enabled = !isLockedHidden, haptic = haptic),
     ) {
       item(span = { GridItemSpan(maxLineSpan) }, key = "soloist_hero") {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
