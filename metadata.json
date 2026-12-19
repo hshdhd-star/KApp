@@ -1,0 +1,6 @@
+{
+  "name": "Folio",
+  "description": "A gallery and photo organization app inspired by Samsung Gallery with smart album creation and seamless group merging.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
