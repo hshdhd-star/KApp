@@ -82,25 +82,31 @@ fun HiddenVaultScreen(
   var filterGroupId by remember { mutableStateOf<Long?>(null) }
   var selectedPhotoIds by remember { mutableStateOf(emptySet<Long>()) }
 
-  val albumBadgeByPhotoId = remember(library.kpopGroups) {
+  val allArtists = library.allArtists
+
+  val albumBadgeByPhotoId = remember(allArtists) {
     buildMap {
-      library.kpopGroups.forEach { group ->
-        group.teamHiddenPhotos.forEach { put(it.id, "${group.name} · Team") }
-        group.subUnits.forEach { unit ->
-          unit.hiddenPhotos.forEach { put(it.id, unit.name) }
-        }
-        group.members.forEach { member ->
-          member.hiddenPhotos.forEach { put(it.id, member.stageName) }
+      allArtists.forEach { artist ->
+        if (artist.isSoloist) {
+          artist.teamHiddenPhotos.forEach { put(it.id, artist.name) }
+        } else {
+          artist.teamHiddenPhotos.forEach { put(it.id, "${artist.name} · Team") }
+          artist.subUnits.forEach { unit ->
+            unit.hiddenPhotos.forEach { put(it.id, unit.name) }
+          }
+          artist.members.forEach { member ->
+            member.hiddenPhotos.forEach { put(it.id, member.stageName) }
+          }
         }
       }
     }
   }
 
-  val filtered = remember(library.hiddenPhotos, filterGroupId, library.kpopGroups) {
+  val filtered = remember(library.hiddenPhotos, filterGroupId, allArtists) {
     if (filterGroupId == null) library.hiddenPhotos
     else {
-      val g = library.kpopGroups.firstOrNull { it.id == filterGroupId }
-      g?.allHiddenPhotos.orEmpty()
+      val artist = allArtists.firstOrNull { it.id == filterGroupId }
+      artist?.allHiddenPhotos.orEmpty()
     }
   }
   val flatIds = remember(filtered) { filtered.map { it.id } }
@@ -160,7 +166,7 @@ fun HiddenVaultScreen(
           }
 
           if (!hasVaultPin || isVaultUnlocked) {
-            if (library.kpopGroups.isNotEmpty()) {
+            if (allArtists.isNotEmpty()) {
               LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 item {
                   FilterChip(
@@ -169,11 +175,11 @@ fun HiddenVaultScreen(
                     label = { Text("All (${library.totalHiddenCount})") },
                   )
                 }
-                items(library.kpopGroups, key = { it.id }) { group ->
+                items(allArtists, key = { it.id }) { artist ->
                   FilterChip(
-                    selected = filterGroupId == group.id,
-                    onClick = { filterGroupId = group.id },
-                    label = { Text("${group.name} (${group.hiddenCount})") },
+                    selected = filterGroupId == artist.id,
+                    onClick = { filterGroupId = artist.id },
+                    label = { Text("${artist.name} (${artist.hiddenCount})") },
                   )
                 }
               }

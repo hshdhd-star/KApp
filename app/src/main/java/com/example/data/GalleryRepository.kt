@@ -3,6 +3,7 @@ package com.example.data
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import androidx.room.withTransaction
 import kotlinx.coroutines.Dispatchers
@@ -11,6 +12,11 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+
+data class FolderImportResult(
+  val addedIds: List<Long>,
+  val skippedDuplicates: Int,
+)
 
 class GalleryRepository(
   private val database: FolioDatabase,
@@ -162,6 +168,8 @@ class GalleryRepository(
       )
     }
 
+    val groupsOnly = kpopGroupSummaries.filterNot { it.group.isSoloist }
+    val soloistsOnly = kpopGroupSummaries.filter { it.group.isSoloist }
     val suggestions = computeMergeSuggestions(groupSummaries, albumSummaries)
 
     GalleryLibraryState(
@@ -171,7 +179,8 @@ class GalleryRepository(
       allPhotos = visiblePhotos,
       unsortedPhotos = unsorted,
       hiddenPhotos = hiddenPhotos,
-      kpopGroups = kpopGroupSummaries,
+      kpopGroups = groupsOnly,
+      soloists = soloistsOnly,
       suggestions = suggestions,
       mergeHistory = core.history,
     )
@@ -358,14 +367,129 @@ class GalleryRepository(
     insertedIds
   }
 
+  suspend fun importDeviceFolder(
+    context: Context,
+    treeUri: Uri,
+    targetAlbumId: Long? = null,
+    markHidden: Boolean = false,
+    maxDepth: Int = 6,
+    maxItems: Int = 500,
+  ): FolderImportResult = withContext(Dispatchers.IO) {
+    val resolver = context.contentResolver
+    try {
+      resolver.takePersistableUriPermission(treeUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    } catch (_: SecurityException) {
+      // Some providers only grant session read access
+    } catch (_: Exception) {
+      // Ignore gracefully
+    }
+
+    val existingUris = dao.getExistingPhotoUris().toMutableSet()
+    val discovered = mutableListOf<Triple<Uri, String, Pair<Long, Boolean>>>()
+    var skippedDuplicates = 0
+
+    val imageExts = setOf("jpg", "jpeg", "png", "webp", "gif", "heic", "heif", "bmp")
+    val videoExts = setOf("mp4", "mkv", "mov", "webm", "3gp", "avi", "m4v")
+
+    val rootDocId = try {
+      DocumentsContract.getTreeDocumentId(treeUri)
+    } catch (_: Exception) {
+      return@withContext FolderImportResult(emptyList(), 0)
+    }
+
+    val projection = arrayOf(
+      DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+      DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+      DocumentsContract.Document.COLUMN_MIME_TYPE,
+      DocumentsContract.Document.COLUMN_SIZE,
+    )
+
+    fun walk(parentDocId: String, depth: Int) {
+      if (depth > maxDepth || discovered.size >= maxItems) return
+      val childrenUri = try {
+        DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
+      } catch (_: Exception) {
+        return
+      }
+      try {
+        resolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+          val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+          val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+          val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+          val sizeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
+          while (cursor.moveToNext() && discovered.size < maxItems) {
+            if (idIdx < 0) continue
+            val docId = cursor.getString(idIdx) ?: continue
+            val mime = if (mimeIdx >= 0) cursor.getString(mimeIdx).orEmpty() else ""
+            val rawName = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty() else ""
+            if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+              walk(docId, depth + 1)
+              continue
+            }
+            val ext = rawName.substringAfterLast('.', "").lowercase()
+            val isVideo = mime.startsWith("video/") || ext in videoExts
+            val isImage = mime.startsWith("image/") || ext in imageExts
+            if (!isImage && !isVideo) continue
+
+            val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+            val uriStr = docUri.toString()
+            if (uriStr in existingUris) {
+              skippedDuplicates++
+              continue
+            }
+            existingUris += uriStr
+            val displayName = rawName.substringBeforeLast('.')
+              .replace('_', ' ')
+              .replace('-', ' ')
+              .trim()
+              .ifEmpty { if (isVideo) "Video ${discovered.size + 1}" else "Photo ${discovered.size + 1}" }
+            val sizeBytes = if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) cursor.getLong(sizeIdx) else 0L
+            discovered += Triple(docUri, displayName, sizeBytes to isVideo)
+          }
+        }
+      } catch (_: Exception) {
+        // Skip unreadable folders cleanly
+      }
+    }
+
+    walk(rootDocId, 0)
+
+    if (discovered.isEmpty()) {
+      return@withContext FolderImportResult(emptyList(), skippedDuplicates)
+    }
+
+    val now = System.currentTimeMillis()
+    val insertedIds = mutableListOf<Long>()
+    discovered.forEachIndexed { index, (docUri, displayName, meta) ->
+      val (sizeBytes, isVideo) = meta
+      val id = dao.insertPhoto(
+        PhotoEntity(
+          uriString = docUri.toString(),
+          drawableResName = null,
+          title = displayName,
+          dateTaken = now - (index * 1000L),
+          sizeLabel = if (sizeBytes > 0L) formatFileSize(sizeBytes) else "Device",
+          dimensionsLabel = if (isVideo) "Video" else "Original",
+          isHidden = markHidden,
+        )
+      )
+      insertedIds += id
+    }
+
+    if (targetAlbumId != null && insertedIds.isNotEmpty()) {
+      addPhotosToAlbum(targetAlbumId, insertedIds)
+    }
+    FolderImportResult(insertedIds, skippedDuplicates)
+  }
+
   suspend fun backfillMissingKpopAlbums() = database.withTransaction {
     dao.getKpopGroupsSnapshot().forEach { group ->
       if (group.teamAlbumId == null) {
         val teamAlbumId = dao.insertAlbum(
           AlbumEntity(
-            name = "${group.name} — Full Team",
+            name = if (group.isSoloist) group.name else "${group.name} — Full Team",
             accentHex = group.accentHex,
-            categoryTag = "Full Team",
+            categoryTag = if (group.isSoloist) "Soloist" else "Full Team",
             kpopGroupId = group.id,
             kpopRole = "TEAM",
           )
@@ -506,6 +630,79 @@ class GalleryRepository(
     dao.deleteAlbumsByKpopGroup(groupId)
     dao.clearKpopGroupFromPhotos(groupId)
     dao.deleteKpopGroupById(groupId)
+  }
+
+  suspend fun createSoloist(
+    stageName: String,
+    fullName: String,
+    fandomName: String,
+    agency: String,
+    birthday: String,
+    mbti: String,
+    nationality: String,
+    notes: String,
+    accentHex: String = "#181B22",
+  ): Long = database.withTransaction {
+    val cleanName = stageName.trim()
+    val existingCount = dao.getKpopGroupsSnapshot().count { it.isSoloist }
+    val soloistId = dao.insertKpopGroup(
+      KpopGroupEntity(
+        name = cleanName,
+        fandomName = fandomName.trim(),
+        agency = agency.trim(),
+        accentHex = accentHex,
+        sortOrder = existingCount,
+        isSoloist = true,
+        fullName = fullName.trim(),
+        birthday = birthday.trim(),
+        mbti = mbti.trim().uppercase(),
+        nationality = nationality.trim(),
+        notes = notes.trim(),
+      )
+    )
+    val albumId = dao.insertAlbum(
+      AlbumEntity(
+        name = cleanName,
+        accentHex = accentHex,
+        categoryTag = "Soloist",
+        kpopGroupId = soloistId,
+        kpopRole = "TEAM",
+      )
+    )
+    dao.updateKpopGroup(dao.getKpopGroupById(soloistId)!!.copy(teamAlbumId = albumId))
+    soloistId
+  }
+
+  suspend fun updateSoloist(
+    soloistId: Long,
+    stageName: String,
+    fullName: String,
+    fandomName: String,
+    agency: String,
+    birthday: String,
+    mbti: String,
+    nationality: String,
+    notes: String,
+  ) = database.withTransaction {
+    val existing = dao.getKpopGroupById(soloistId) ?: return@withTransaction
+    val cleanName = stageName.trim().ifEmpty { existing.name }
+    dao.updateKpopGroup(
+      existing.copy(
+        name = cleanName,
+        fandomName = fandomName.trim(),
+        agency = agency.trim(),
+        fullName = fullName.trim(),
+        birthday = birthday.trim(),
+        mbti = mbti.trim().uppercase(),
+        nationality = nationality.trim(),
+        notes = notes.trim(),
+      )
+    )
+    existing.teamAlbumId?.let { aId ->
+      dao.getAlbumById(aId)?.let { album ->
+        dao.updateAlbum(album.copy(name = cleanName, categoryTag = "Soloist"))
+      }
+    }
   }
 
   suspend fun addKpopMember(

@@ -104,10 +104,12 @@ import com.example.ui.components.GridDragReorderState
 import com.example.ui.components.MediaTypeFilterMenuButton
 import com.example.ui.components.MemberAvatarCircle
 import com.example.ui.components.MosaicGridPreview
+import com.example.ui.components.MutedVideoPreview
 import com.example.ui.components.PhotoThumbnail
 import com.example.ui.components.SelectionCircleBadge
 import com.example.ui.components.dragReorderItem
 import com.example.ui.components.gridLongPressReorder
+import com.example.ui.components.rememberActiveVideoPreviewIds
 import com.example.ui.components.swapByKey
 import com.example.ui.theme.parseAccentColor
 
@@ -199,6 +201,14 @@ fun KpopGroupDetailScreen(
 
   val useThreeCols = showingHidden || showingTeamPhotos
   val groupGridState = rememberLazyGridState()
+  val activeGroupVideoPool = remember(showingHidden, showingTeamPhotos, filteredGroupHidden, filteredTeamPhotos) {
+    when {
+      showingHidden -> filteredGroupHidden
+      showingTeamPhotos -> filteredTeamPhotos
+      else -> emptyList()
+    }
+  }
+  val activeGroupVideoIds by rememberActiveVideoPreviewIds(groupGridState, activeGroupVideoPool, maxConcurrent = 4)
   val displayedMembers = remember { mutableStateListOf<KpopMemberSummary>() }
   val canReorderMembers = !showingHidden && !showingTeamPhotos && displayedMembers.size > 1
 
@@ -460,6 +470,7 @@ fun KpopGroupDetailScreen(
               badge = hiddenOriginByPhotoId[photo.id],
               selected = selected,
               inSelectMode = selectedPhotoIds.isNotEmpty(),
+              playVideoPreview = photo.id in activeGroupVideoIds,
               onClick = {
                 if (selectedPhotoIds.isNotEmpty()) {
                   selectedPhotoIds = if (selected) selectedPhotoIds - photo.id else selectedPhotoIds + photo.id
@@ -546,6 +557,7 @@ fun KpopGroupDetailScreen(
               badge = null,
               selected = selected,
               inSelectMode = selectedPhotoIds.isNotEmpty(),
+              playVideoPreview = photo.id in activeGroupVideoIds,
               onClick = {
                 if (selectedPhotoIds.isNotEmpty()) {
                   selectedPhotoIds = if (selected) selectedPhotoIds - photo.id else selectedPhotoIds + photo.id
@@ -747,8 +759,16 @@ fun KpopMemberDetailScreen(
     sortPhotosByOrder(filterByMediaType(member.hiddenPhotos, mediaFilter), sortOrder)
   }
 
+  val memberGridState = rememberLazyGridState()
+  val activeMemberVideoIds by rememberActiveVideoPreviewIds(
+    gridState = memberGridState,
+    items = if (showingHidden) filteredHidden else filteredVisible,
+    maxConcurrent = 4,
+  )
+
   Box(modifier = modifier.fillMaxSize()) {
     LazyVerticalGrid(
+      state = memberGridState,
       columns = GridCells.Fixed(3),
       contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 104.dp),
       horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -958,6 +978,7 @@ fun KpopMemberDetailScreen(
               badge = null,
               selected = selected,
               inSelectMode = selectedPhotoIds.isNotEmpty(),
+              playVideoPreview = photo.id in activeMemberVideoIds,
               onClick = {
                 if (selectedPhotoIds.isNotEmpty()) {
                   selectedPhotoIds = if (selected) selectedPhotoIds - photo.id else selectedPhotoIds + photo.id
@@ -1002,6 +1023,7 @@ fun KpopMemberDetailScreen(
               badge = null,
               selected = selected,
               inSelectMode = selectedPhotoIds.isNotEmpty(),
+              playVideoPreview = photo.id in activeMemberVideoIds,
               onClick = {
                 if (selectedPhotoIds.isNotEmpty()) {
                   selectedPhotoIds = if (selected) selectedPhotoIds - photo.id else selectedPhotoIds + photo.id
@@ -1135,8 +1157,16 @@ fun KpopSubUnitDetailScreen(
     sortPhotosByOrder(filterByMediaType(subUnit.hiddenPhotos, mediaFilter), sortOrder)
   }
 
+  val subUnitGridState = rememberLazyGridState()
+  val activeSubUnitVideoIds by rememberActiveVideoPreviewIds(
+    gridState = subUnitGridState,
+    items = if (showingHidden) filteredHidden else filteredVisible,
+    maxConcurrent = 4,
+  )
+
   Box(modifier = modifier.fillMaxSize()) {
     LazyVerticalGrid(
+      state = subUnitGridState,
       columns = GridCells.Fixed(3),
       contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 104.dp),
       horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1296,6 +1326,7 @@ fun KpopSubUnitDetailScreen(
               badge = null,
               selected = selected,
               inSelectMode = selectedPhotoIds.isNotEmpty(),
+              playVideoPreview = photo.id in activeSubUnitVideoIds,
               onClick = {
                 if (selectedPhotoIds.isNotEmpty()) {
                   selectedPhotoIds = if (selected) selectedPhotoIds - photo.id else selectedPhotoIds + photo.id
@@ -1339,6 +1370,7 @@ fun KpopSubUnitDetailScreen(
             badge = null,
             selected = selected,
             inSelectMode = selectedPhotoIds.isNotEmpty(),
+            playVideoPreview = photo.id in activeSubUnitVideoIds,
             onClick = {
               if (selectedPhotoIds.isNotEmpty()) {
                 selectedPhotoIds = if (selected) selectedPhotoIds - photo.id else selectedPhotoIds + photo.id
@@ -1532,7 +1564,7 @@ private fun MemberGridCard(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PickCoverPhotoSheet(
+internal fun PickCoverPhotoSheet(
   title: String,
   preferredPhotos: List<PhotoEntity>,
   allPhotos: List<PhotoEntity>,
@@ -1696,13 +1728,14 @@ private fun SubUnitGridCard(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PhotoTagTile(
+internal fun PhotoTagTile(
   photo: PhotoEntity,
   badge: String?,
   selected: Boolean,
   inSelectMode: Boolean,
   onClick: () -> Unit,
   onLongClick: () -> Unit,
+  playVideoPreview: Boolean = false,
 ) {
   Box(
     modifier = Modifier
@@ -1716,7 +1749,16 @@ private fun PhotoTagTile(
       )
       .combinedClickable(onClick = onClick, onLongClick = onLongClick),
   ) {
-    PhotoThumbnail(photo = photo, contentDescription = photo.title)
+    if (photo.isVideoMedia() && playVideoPreview) {
+      MutedVideoPreview(
+        photo = photo,
+        playPreview = true,
+        contentDescription = photo.title,
+        modifier = Modifier.fillMaxSize(),
+      )
+    } else {
+      PhotoThumbnail(photo = photo, contentDescription = photo.title)
+    }
     if (inSelectMode) {
       SelectionCircleBadge(
         order = if (selected) 0 else null,
@@ -1766,7 +1808,7 @@ private fun PhotoTagTile(
   }
 }
 
-private fun filterByMediaType(items: List<PhotoEntity>, filter: MediaTypeFilter): List<PhotoEntity> = when (filter) {
+internal fun filterByMediaType(items: List<PhotoEntity>, filter: MediaTypeFilter): List<PhotoEntity> = when (filter) {
   MediaTypeFilter.ALL -> items
   MediaTypeFilter.PHOTOS -> items.filterNot { it.isVideoMedia() }
   MediaTypeFilter.VIDEOS -> items.filter { it.isVideoMedia() }
@@ -1834,7 +1876,7 @@ fun LockedVaultCard(onUnlock: () -> Unit) {
 }
 
 @Composable
-private fun EmptySectionCard(
+internal fun EmptySectionCard(
   title: String,
   message: String,
   actionLabel: String,
@@ -1861,7 +1903,7 @@ private fun EmptySectionCard(
 }
 
 @Composable
-private fun PhotoBatchBar(
+internal fun PhotoBatchBar(
   count: Int,
   isHiddenTab: Boolean,
   onToggleHidden: () -> Unit,

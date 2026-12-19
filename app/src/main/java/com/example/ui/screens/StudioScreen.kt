@@ -9,11 +9,14 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,15 +28,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DriveFileMove
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.FolderSpecial
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Storage
@@ -44,6 +51,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -55,6 +66,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -66,16 +78,26 @@ import com.example.data.formatStorageBytes
 import com.example.data.memberBirthdays
 import com.example.ui.components.BirthdayCalendarBanner
 import com.example.ui.components.PhotoThumbnail
+import com.example.ui.theme.AccentPaletteOptions
+import com.example.ui.theme.ThemeMode
+import com.example.ui.theme.parseAccentColor
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun StudioScreen(
   library: GalleryLibraryState,
+  themeMode: ThemeMode,
+  customAccentHex: String?,
+  onSelectThemeMode: (ThemeMode) -> Unit,
+  onSelectCustomAccentHex: (String?) -> Unit,
   onStartOrganizing: () -> Unit,
   onOpenPhoto: (photoIds: List<Long>, index: Int) -> Unit,
   onOpenKpopGroup: (Long) -> Unit,
+  onOpenSoloist: (Long) -> Unit,
   onOpenMember: (Long) -> Unit,
   @Suppress("UNUSED_PARAMETER") onCreateKpopGroup: () -> Unit,
   onLoadLocalPhotos: () -> Unit,
+  onLoadFolderFromFiles: () -> Unit,
   @Suppress("UNUSED_PARAMETER") onOpenHiddenVault: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -88,12 +110,20 @@ fun StudioScreen(
 
   val previewPhotos = remember(unsortedPhotos) { unsortedPhotos.take(9) }
   val previewIds = remember(unsortedPhotos) { unsortedPhotos.map { it.id } }
-  val birthdays = remember(library.kpopGroups) { library.memberBirthdays() }
+  val birthdays = remember(library.kpopGroups, library.soloists) { library.memberBirthdays() }
   val hasBirthdayToday = remember(birthdays) { birthdays.any { it.daysUntil == 0 } }
 
   var birthdaysExpanded by remember(hasBirthdayToday) { mutableStateOf(hasBirthdayToday) }
+  var appearanceExpanded by remember { mutableStateOf(false) }
   var storageExpanded by remember { mutableStateOf(false) }
   var queueExpanded by remember { mutableStateOf(false) }
+  var hexDraft by remember(customAccentHex) { mutableStateOf(customAccentHex.orEmpty()) }
+  val parsedDraftColor = remember(hexDraft) {
+    val clean = hexDraft.trim()
+    if (clean.matches(Regex("^#[0-9A-Fa-f]{6}$"))) {
+      runCatching { Color(android.graphics.Color.parseColor(clean)) }.getOrNull()
+    } else null
+  }
 
   LazyColumn(
     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 52.dp),
@@ -223,6 +253,20 @@ fun StudioScreen(
               }
             }
           }
+          if (totalPhotos == 0) {
+            OutlinedButton(
+              onClick = onLoadFolderFromFiles,
+              shape = RoundedCornerShape(14.dp),
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("studio_load_folder_button"),
+            ) {
+              Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+              Spacer(Modifier.width(6.dp))
+              Text("Load folder from Files", maxLines = 1)
+            }
+          }
         }
       }
     }
@@ -235,6 +279,7 @@ fun StudioScreen(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         MetricTile(label = "Groups", value = library.totalKpopGroupCount.toString(), modifier = Modifier.weight(1f))
+        MetricTile(label = "Soloists", value = library.soloists.size.toString(), modifier = Modifier.weight(1f))
         MetricTile(label = "Members", value = library.totalKpopMemberCount.toString(), modifier = Modifier.weight(1f))
       }
     }
@@ -246,22 +291,170 @@ fun StudioScreen(
         expanded = birthdaysExpanded,
         onToggleExpanded = { birthdaysExpanded = !birthdaysExpanded },
         onOpenMember = onOpenMember,
+        onOpenSoloist = onOpenSoloist,
       )
     }
 
-    // Collapsible Section 2: Storage Used by Group & Member
+    // Collapsible Section 2: Appearance (Theme mode & Custom Accent Colors)
+    item(key = "studio_appearance_section") {
+      val modeLabel = themeMode.label
+      val appearanceSummary = if (customAccentHex != null) "$modeLabel · Custom" else modeLabel
+      StudioCollapsibleSection(
+        icon = Icons.Rounded.Palette,
+        title = "Appearance",
+        summary = appearanceSummary,
+        expanded = appearanceExpanded,
+        onToggle = { appearanceExpanded = !appearanceExpanded },
+        testTag = "studio_appearance_section",
+      ) {
+        Text(
+          text = "Theme mode",
+          style = MaterialTheme.typography.labelMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+          ThemeMode.entries.forEachIndexed { idx, option ->
+            SegmentedButton(
+              selected = themeMode == option,
+              onClick = { onSelectThemeMode(option) },
+              shape = SegmentedButtonDefaults.itemShape(idx, ThemeMode.entries.size),
+              modifier = Modifier.testTag("studio_theme_${option.name.lowercase()}"),
+            ) {
+              Text(option.label, maxLines = 1)
+            }
+          }
+        }
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+            text = "Accent color",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          if (customAccentHex != null) {
+            TextButton(
+              onClick = {
+                onSelectCustomAccentHex(null)
+                hexDraft = ""
+              },
+              modifier = Modifier.testTag("studio_accent_reset"),
+            ) {
+              Text("Reset default")
+            }
+          }
+        }
+
+        FlowRow(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(2.dp),
+          verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+          AccentPaletteOptions.forEach { hex ->
+            val swatch = remember(hex) { parseAccentColor(hex) }
+            val isSelected = customAccentHex.equals(hex, ignoreCase = true)
+            Box(
+              modifier = Modifier
+                .size(48.dp)
+                .clip(CircleShape)
+                .clickable {
+                  onSelectCustomAccentHex(hex)
+                  hexDraft = hex
+                }
+                .testTag("studio_swatch_${hex.removePrefix("#").lowercase()}"),
+              contentAlignment = Alignment.Center,
+            ) {
+              Box(
+                modifier = Modifier
+                  .size(32.dp)
+                  .clip(CircleShape)
+                  .background(swatch)
+                  .border(
+                    width = if (isSelected) 2.5.dp else 1.dp,
+                    color = if (isSelected) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.outlineVariant,
+                    shape = CircleShape,
+                  ),
+                contentAlignment = Alignment.Center,
+              ) {
+                if (isSelected) {
+                  Icon(
+                    Icons.Rounded.Check,
+                    contentDescription = "Selected accent",
+                    tint = Color.White,
+                    modifier = Modifier.size(16.dp),
+                  )
+                }
+              }
+            }
+          }
+        }
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Box(
+            modifier = Modifier
+              .size(36.dp)
+              .clip(RoundedCornerShape(10.dp))
+              .background(parsedDraftColor ?: MaterialTheme.colorScheme.primary)
+              .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp)),
+          )
+          OutlinedTextField(
+            value = hexDraft,
+            onValueChange = { raw ->
+              val cleaned = raw.trim().uppercase().take(7)
+              hexDraft = if (cleaned.isNotEmpty() && !cleaned.startsWith("#")) "#$cleaned".take(7) else cleaned
+            },
+            placeholder = { Text("#2E6F5E") },
+            label = { Text("Custom hex") },
+            singleLine = true,
+            isError = hexDraft.isNotBlank() && parsedDraftColor == null,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+              .weight(1f)
+              .testTag("studio_accent_hex_input"),
+          )
+          Button(
+            onClick = {
+              if (parsedDraftColor != null) {
+                onSelectCustomAccentHex(hexDraft.trim().uppercase())
+              }
+            },
+            enabled = parsedDraftColor != null,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.testTag("studio_accent_apply"),
+          ) {
+            Text("Apply")
+          }
+        }
+        if (hexDraft.isNotBlank() && parsedDraftColor == null) {
+          Text(
+            text = "Enter a 6-digit hex code like #2E6F5E",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.error,
+          )
+        }
+      }
+    }
+
+    // Collapsible Section 3: Storage Used by Artist (Groups & Soloists)
     item(key = "studio_storage_section") {
       StudioCollapsibleSection(
         icon = Icons.Rounded.Storage,
-        title = "Storage by group",
+        title = "Storage by artist",
         summary = formatStorageBytes(totalStorageBytes),
         expanded = storageExpanded,
         onToggle = { storageExpanded = !storageExpanded },
         testTag = "studio_storage_section",
       ) {
-        if (library.kpopGroups.isEmpty()) {
+        if (library.kpopGroups.isEmpty() && library.soloists.isEmpty()) {
           Text(
-            text = "Create a group to track storage used by each group and member.",
+            text = "Create a group or soloist to track storage usage.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
@@ -272,6 +465,13 @@ fun StudioScreen(
                 group = group,
                 totalLibraryBytes = totalStorageBytes,
                 onOpenGroup = { onOpenKpopGroup(group.id) },
+              )
+            }
+            library.soloists.forEach { soloist ->
+              StorageGroupCard(
+                group = soloist,
+                totalLibraryBytes = totalStorageBytes,
+                onOpenGroup = { onOpenSoloist(soloist.id) },
               )
             }
           }
@@ -529,20 +729,27 @@ private fun StorageGroupCard(
               .clip(RoundedCornerShape(4.dp)),
           )
           Text(
-            text = "${group.memberCount} ${if (group.memberCount == 1) "member" else "members"} · ${group.visibleCount + group.hiddenCount} items",
+            text = if (group.isSoloist) {
+              val itemCount = group.teamVisiblePhotos.size + group.teamHiddenPhotos.size
+              "Soloist · $itemCount ${if (itemCount == 1) "item" else "items"}"
+            } else {
+              "${group.memberCount} ${if (group.memberCount == 1) "member" else "members"} · ${group.visibleCount + group.hiddenCount} items"
+            },
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
         }
-        Icon(
-          imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-          contentDescription = if (expanded) "Collapse member storage" else "Expand member storage",
-          tint = MaterialTheme.colorScheme.onSurfaceVariant,
-          modifier = Modifier.size(18.dp),
-        )
+        if (!group.isSoloist) {
+          Icon(
+            imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+            contentDescription = if (expanded) "Collapse member storage" else "Expand member storage",
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(18.dp),
+          )
+        }
       }
 
-      AnimatedVisibility(visible = expanded) {
+      AnimatedVisibility(visible = expanded && !group.isSoloist) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
           HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
           StorageMemberRow(

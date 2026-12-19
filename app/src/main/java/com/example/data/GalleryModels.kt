@@ -150,11 +150,24 @@ data class ParsedBirthday(
 )
 
 data class MemberBirthdayEntry(
-  val member: KpopMemberSummary,
+  val member: KpopMemberSummary? = null,
+  val soloist: KpopGroupSummary? = null,
   val parsed: ParsedBirthday,
   val daysUntil: Int, // 0 = today
   val turnsAge: Int?,
-)
+) {
+  val stageName: String get() = soloist?.name ?: member?.stageName.orEmpty()
+  val groupLabel: String get() = if (soloist != null) "Soloist" else member?.groupName.orEmpty()
+  val rawBirthday: String get() = soloist?.birthday ?: member?.birthday.orEmpty()
+  val previewPhoto: PhotoEntity?
+    get() = if (soloist != null) {
+      soloist.coverPhoto ?: soloist.teamVisiblePhotos.firstOrNull()
+    } else {
+      member?.avatarPhoto ?: member?.visiblePhotos?.firstOrNull()
+    }
+  val entryKey: String
+    get() = if (soloist != null) "soloist_${soloist.id}" else "member_${member?.id ?: 0L}"
+}
 
 private val MONTH_NAMES_SHORT = arrayOf(
   "Jan", "Feb", "Mar", "Apr", "May", "Jun",
@@ -270,7 +283,7 @@ fun computeDaysUntilBirthday(parsed: ParsedBirthday): Pair<Int, Int?> {
 }
 
 fun GalleryLibraryState.memberBirthdays(): List<MemberBirthdayEntry> {
-  return kpopGroups.flatMap { it.members }
+  val memberEntries = kpopGroups.flatMap { it.members }
     .mapNotNull { member ->
       val parsed = parseBirthday(member.birthday) ?: return@mapNotNull null
       val (daysUntil, turnsAge) = computeDaysUntilBirthday(parsed)
@@ -281,7 +294,18 @@ fun GalleryLibraryState.memberBirthdays(): List<MemberBirthdayEntry> {
         turnsAge = turnsAge,
       )
     }
-    .sortedWith(compareBy<MemberBirthdayEntry> { it.daysUntil }.thenBy { it.member.stageName.lowercase() })
+  val soloistEntries = soloists.mapNotNull { soloist ->
+    val parsed = parseBirthday(soloist.birthday) ?: return@mapNotNull null
+    val (daysUntil, turnsAge) = computeDaysUntilBirthday(parsed)
+    MemberBirthdayEntry(
+      soloist = soloist,
+      parsed = parsed,
+      daysUntil = daysUntil,
+      turnsAge = turnsAge,
+    )
+  }
+  return (memberEntries + soloistEntries)
+    .sortedWith(compareBy<MemberBirthdayEntry> { it.daysUntil }.thenBy { it.stageName.lowercase() })
 }
 
 data class KpopSubUnitSummary(
@@ -318,6 +342,12 @@ data class KpopGroupSummary(
   val name: String get() = group.name
   val fandomName: String get() = group.fandomName
   val accentHex: String get() = group.accentHex
+  val isSoloist: Boolean get() = group.isSoloist
+  val fullName: String get() = group.fullName
+  val birthday: String get() = group.birthday
+  val mbti: String get() = group.mbti
+  val nationality: String get() = group.nationality
+  val notes: String get() = group.notes
   val memberCount: Int get() = members.size
   val subUnitCount: Int get() = subUnits.size
   val visibleCount: Int get() = allVisiblePhotos.size
@@ -341,17 +371,20 @@ data class GalleryLibraryState(
   val unsortedPhotos: List<PhotoEntity> = emptyList(),
   val hiddenPhotos: List<PhotoEntity> = emptyList(),
   val kpopGroups: List<KpopGroupSummary> = emptyList(),
+  val soloists: List<KpopGroupSummary> = emptyList(),
   val suggestions: List<MergeSuggestion> = emptyList(),
   val mergeHistory: List<MergeHistoryEntity> = emptyList(),
 ) {
+  val allArtists: List<KpopGroupSummary> get() = kpopGroups + soloists
   val favoriteCount: Int get() = allPhotos.count { it.isFavorite }
   val totalGroupCount: Int get() = groups.size
   val totalAlbumCount: Int get() = allAlbums.size
   val totalKpopGroupCount: Int get() = kpopGroups.size
+  val totalSoloistCount: Int get() = soloists.size
   val totalKpopMemberCount: Int get() = kpopGroups.sumOf { it.memberCount }
   val totalHiddenCount: Int get() = hiddenPhotos.size
   val totalKpopStorageBytes: Long
-    get() = kpopGroups.flatMap { it.allVisiblePhotos + it.allHiddenPhotos }
+    get() = allArtists.flatMap { it.allVisiblePhotos + it.allHiddenPhotos }
       .distinctBy { it.id }
       .sumOf { parseSizeLabelToBytes(it.sizeLabel) }
 }

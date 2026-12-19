@@ -33,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
@@ -97,6 +98,7 @@ fun GroupsScreen(
   onOpenHiddenVault: () -> Unit,
   onCreateKpopGroup: () -> Unit,
   onLoadLocalPhotos: () -> Unit,
+  onLoadFolderFromFiles: () -> Unit,
   onReorderGroups: (List<Long>) -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -292,6 +294,14 @@ fun GroupsScreen(
                     onLoadLocalPhotos()
                   },
                 )
+                DropdownMenuItem(
+                  text = { Text("Load folder from Files") },
+                  leadingIcon = { Icon(Icons.Rounded.FolderOpen, null) },
+                  onClick = {
+                    showMoreMenu = false
+                    onLoadFolderFromFiles()
+                  },
+                )
                 HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                 AlbumSortOrder.entries.forEach { order ->
                   DropdownMenuItem(
@@ -428,22 +438,6 @@ fun GroupsScreen(
           }
         }
       } else {
-        if (matchingMembers.isNotEmpty()) {
-          item(span = { GridItemSpan(maxLineSpan) }, key = "search_members_header") {
-            Text(
-              text = "Members",
-              style = MaterialTheme.typography.labelLarge,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-          }
-          items(matchingMembers, key = { "search_member_${it.id}" }) { member ->
-            SearchMemberCard(
-              member = member,
-              onClick = { onOpenMember(member.id) },
-            )
-          }
-        }
-
         if (displayedGroups.isNotEmpty()) {
           if (matchingMembers.isNotEmpty()) {
             item(span = { GridItemSpan(maxLineSpan) }, key = "search_groups_header") {
@@ -451,7 +445,6 @@ fun GroupsScreen(
                 text = "Groups",
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 4.dp),
               )
             }
           }
@@ -467,6 +460,23 @@ fun GroupsScreen(
               modifier = Modifier
                 .then(if (!isDragged) Modifier.animateItem() else Modifier)
                 .dragReorderItem(group.id, groupDragState),
+            )
+          }
+        }
+
+        if (matchingMembers.isNotEmpty()) {
+          item(span = { GridItemSpan(maxLineSpan) }, key = "search_members_header") {
+            Text(
+              text = "Members",
+              style = MaterialTheme.typography.labelLarge,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.padding(top = if (displayedGroups.isNotEmpty()) 4.dp else 0.dp),
+            )
+          }
+          items(matchingMembers, key = { "search_member_${it.id}" }) { member ->
+            SearchMemberCard(
+              member = member,
+              onClick = { onOpenMember(member.id) },
             )
           }
         }

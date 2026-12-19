@@ -63,6 +63,7 @@ fun BirthdayCalendarBanner(
   expanded: Boolean,
   onToggleExpanded: () -> Unit,
   onOpenMember: (Long) -> Unit,
+  onOpenSoloist: (Long) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val todayCal = remember { Calendar.getInstance() }
@@ -78,26 +79,26 @@ fun BirthdayCalendarBanner(
   val nextBirthday = remember(birthdays) { birthdays.firstOrNull() }
 
   val bannerTitle = when {
-    todayBirthdays.size == 1 -> "Birthday today · ${todayBirthdays.first().member.stageName}"
+    todayBirthdays.size == 1 -> "Birthday today · ${todayBirthdays.first().stageName}"
     todayBirthdays.size > 1 -> "${todayBirthdays.size} birthdays today"
-    nextBirthday != null && nextBirthday.daysUntil == 1 -> "Tomorrow · ${nextBirthday.member.stageName}"
-    nextBirthday != null -> "Next · ${nextBirthday.member.stageName} in ${nextBirthday.daysUntil}d"
+    nextBirthday != null && nextBirthday.daysUntil == 1 -> "Tomorrow · ${nextBirthday.stageName}"
+    nextBirthday != null -> "Next · ${nextBirthday.stageName} in ${nextBirthday.daysUntil}d"
     else -> "Birthday calendar"
   }
 
   val bannerSubtitle = when {
-    todayBirthdays.size > 1 -> todayBirthdays.joinToString(", ") { it.member.stageName }
+    todayBirthdays.size > 1 -> todayBirthdays.joinToString(", ") { it.stageName }
     todayBirthdays.size == 1 -> {
       val b = todayBirthdays.first()
       buildList {
-        add(b.member.groupName)
+        add(b.groupLabel)
         b.turnsAge?.let { add("Turns $it") }
       }.joinToString(" · ")
     }
     nextBirthday != null -> {
-      "${nextBirthday.member.groupName} · ${formatBirthdayDisplay(nextBirthday.member.birthday)}"
+      "${nextBirthday.groupLabel} · ${formatBirthdayDisplay(nextBirthday.rawBirthday)}"
     }
-    else -> "Add birthdays inside any member profile"
+    else -> "Add birthdays inside any member or soloist profile"
   }
 
   val badgeText = when {
@@ -412,7 +413,7 @@ fun BirthdayCalendarBanner(
 
             if (birthdays.isEmpty()) {
               Text(
-                text = "No birthdays saved yet. Open any member tab and tap Member info to add one.",
+                text = "No birthdays saved yet. Open any member or soloist profile to add one.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 4.dp),
@@ -435,7 +436,15 @@ fun BirthdayCalendarBanner(
               shownEntries.forEach { entry ->
                 BirthdayMemberRow(
                   entry = entry,
-                  onClick = { onOpenMember(entry.member.id) },
+                  onClick = {
+                    val soloistId = entry.soloist?.id
+                    val memberId = entry.member?.id
+                    if (soloistId != null) {
+                      onOpenSoloist(soloistId)
+                    } else if (memberId != null) {
+                      onOpenMember(memberId)
+                    }
+                  },
                 )
               }
             }
@@ -451,9 +460,7 @@ private fun BirthdayMemberRow(
   entry: MemberBirthdayEntry,
   onClick: () -> Unit,
 ) {
-  val coverPhoto = remember(entry.member.avatarPhoto, entry.member.visiblePhotos) {
-    entry.member.avatarPhoto ?: entry.member.visiblePhotos.firstOrNull()
-  }
+  val coverPhoto = entry.previewPhoto
   val countdownLabel = when {
     entry.daysUntil == 0 -> "Today!"
     entry.daysUntil == 1 -> "Tomorrow"
@@ -466,7 +473,7 @@ private fun BirthdayMemberRow(
     modifier = Modifier
       .fillMaxWidth()
       .clickable(onClick = onClick)
-      .testTag("birthday_member_${entry.member.id}"),
+      .testTag("birthday_${entry.entryKey}"),
   ) {
     Row(
       modifier = Modifier
@@ -485,12 +492,12 @@ private fun BirthdayMemberRow(
         if (coverPhoto != null) {
           PhotoThumbnail(
             photo = coverPhoto,
-            contentDescription = entry.member.stageName,
+            contentDescription = entry.stageName,
             modifier = Modifier.fillMaxSize(),
           )
         } else {
           Text(
-            text = entry.member.stageName.take(1).uppercase(),
+            text = entry.stageName.take(1).uppercase(),
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -500,15 +507,15 @@ private fun BirthdayMemberRow(
 
       Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
         Text(
-          text = entry.member.stageName,
+          text = entry.stageName,
           style = MaterialTheme.typography.bodyMedium,
           fontWeight = FontWeight.SemiBold,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )
         val details = buildList {
-          add(entry.member.groupName)
-          add(formatBirthdayDisplay(entry.member.birthday))
+          add(entry.groupLabel)
+          add(formatBirthdayDisplay(entry.rawBirthday))
           entry.turnsAge?.let { add("Turns $it") }
         }.joinToString(" · ")
         Text(

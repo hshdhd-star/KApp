@@ -58,6 +58,9 @@ interface GalleryDao {
   @Query("SELECT * FROM photos WHERE id = :id")
   suspend fun getPhotoById(id: Long): PhotoEntity?
 
+  @Query("SELECT uriString FROM photos WHERE uriString IS NOT NULL")
+  suspend fun getExistingPhotoUris(): List<String>
+
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   suspend fun insertPhoto(photo: PhotoEntity): Long
 

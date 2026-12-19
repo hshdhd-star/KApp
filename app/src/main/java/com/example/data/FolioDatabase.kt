@@ -23,7 +23,7 @@ import androidx.room.migration.Migration
     KpopMemberEntity::class,
     KpopSubUnitEntity::class,
   ],
-  version = 4,
+  version = 5,
   exportSchema = false,
 )
 abstract class FolioDatabase : RoomDatabase() {
@@ -107,6 +107,17 @@ abstract class FolioDatabase : RoomDatabase() {
       }
     }
 
+    private val MIGRATION_4_5 = object : Migration(4, 5) {
+      override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE kpop_groups ADD COLUMN isSoloist INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE kpop_groups ADD COLUMN fullName TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE kpop_groups ADD COLUMN birthday TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE kpop_groups ADD COLUMN mbti TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE kpop_groups ADD COLUMN nationality TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE kpop_groups ADD COLUMN notes TEXT NOT NULL DEFAULT ''")
+      }
+    }
+
     fun getInstance(context: Context): FolioDatabase {
       return INSTANCE ?: synchronized(this) {
         INSTANCE ?: Room.databaseBuilder(
@@ -114,7 +125,7 @@ abstract class FolioDatabase : RoomDatabase() {
           FolioDatabase::class.java,
           "folio_gallery.db",
         )
-          .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+          .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
           .addCallback(object : Callback() {
             override fun onCreate(db: SupportSQLiteDatabase) {
               super.onCreate(db)

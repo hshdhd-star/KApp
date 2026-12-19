@@ -1043,6 +1043,7 @@ fun MovePhotosToAlbumSheet(
   onMoveToAlbum: (targetAlbumId: Long, albumLabel: String, hideOnMove: Boolean) -> Unit,
   @Suppress("UNUSED_PARAMETER") onCreateNewAlbum: () -> Unit,
   onCreateKpopGroup: () -> Unit,
+  soloists: List<KpopGroupSummary> = emptyList(),
 ) {
   var moveAsHidden by remember { mutableStateOf(false) }
 
@@ -1063,7 +1064,7 @@ fun MovePhotosToAlbumSheet(
         style = MaterialTheme.typography.headlineSmall,
       )
       Text(
-        "Choose a K-pop group or member.",
+        "Choose a group, soloist, or member.",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
@@ -1098,9 +1099,9 @@ fun MovePhotosToAlbumSheet(
         modifier = Modifier.fillMaxWidth(),
       ) { Text("+ New K-pop Group") }
 
-      if (kpopGroups.isEmpty()) {
+      if (kpopGroups.isEmpty() && soloists.isEmpty()) {
         Text(
-          "No groups yet. Create a K-pop group first.",
+          "No groups or soloists yet. Create one first.",
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
           modifier = Modifier.padding(vertical = 18.dp),
@@ -1112,6 +1113,44 @@ fun MovePhotosToAlbumSheet(
             .height(320.dp),
           verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
+          if (soloists.isNotEmpty()) {
+            item(key = "header_soloists") {
+              Text(
+                text = "SOLOISTS",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(start = 8.dp, top = 10.dp, bottom = 2.dp),
+              )
+            }
+            items(soloists, key = { "soloist_${it.id}" }) { soloist ->
+              soloist.teamAlbumId?.let { aId ->
+                ListItem(
+                  headlineContent = { Text(soloist.name) },
+                  supportingContent = { Text("Soloist · ${soloist.teamVisiblePhotos.size} items") },
+                  leadingContent = {
+                    Surface(
+                      shape = RoundedCornerShape(10.dp),
+                      color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                      modifier = Modifier.size(40.dp),
+                    ) {
+                      val cover = soloist.coverPhoto ?: soloist.teamVisiblePhotos.firstOrNull()
+                      if (cover != null) {
+                        PhotoThumbnail(photo = cover, contentDescription = soloist.name, modifier = Modifier.fillMaxSize())
+                      } else {
+                        Box(contentAlignment = Alignment.Center) {
+                          Text(soloist.name.take(1).uppercase(), style = MaterialTheme.typography.titleSmall)
+                        }
+                      }
+                    }
+                  },
+                  modifier = Modifier
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { onMoveToAlbum(aId, soloist.name, moveAsHidden) },
+                )
+              }
+            }
+          }
           kpopGroups.forEach { group ->
             item(key = "header_kpop_${group.id}") {
               Text(

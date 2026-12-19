@@ -67,6 +67,12 @@ data class KpopGroupEntity(
   val teamAlbumId: Long? = null,
   val createdAt: Long = System.currentTimeMillis(),
   val sortOrder: Int = 0,
+  val isSoloist: Boolean = false,
+  val fullName: String = "",
+  val birthday: String = "",
+  val mbti: String = "",
+  val nationality: String = "",
+  val notes: String = "",
 )
 
 @Entity(

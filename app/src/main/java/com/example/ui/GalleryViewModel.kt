@@ -14,6 +14,7 @@ import com.example.data.MergeActionType
 import com.example.data.MergeSuggestion
 import com.example.data.PhotoSortOrder
 import com.example.data.SelectionTarget
+import com.example.ui.theme.ThemeMode
 import java.security.MessageDigest
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -28,6 +29,7 @@ import kotlinx.coroutines.launch
 
 enum class MainTab(val label: String) {
   GROUPS("Groups"),
+  SOLOISTS("Soloists"),
   ORGANIZE("Organize"),
   STUDIO("Studio"),
 }
@@ -37,6 +39,7 @@ sealed interface AppScreen {
   data class GroupDetail(val groupId: Long) : AppScreen
   data class AlbumDetail(val albumId: Long) : AppScreen
   data class KpopGroupDetail(val groupId: Long) : AppScreen
+  data class SoloistDetail(val soloistId: Long) : AppScreen
   data class KpopMemberDetail(val memberId: Long) : AppScreen
   data class KpopSubUnitDetail(val subUnitId: Long) : AppScreen
   data object HiddenVault : AppScreen
@@ -76,6 +79,7 @@ data class FolioUiState(
   val selectedPhotoIds: Set<Long> = emptySet(),
   val showCreateAlbumSheet: Boolean = false,
   val showCreateKpopGroupSheet: Boolean = false,
+  val showCreateSoloistSheet: Boolean = false,
   val createAlbumInitialGroupId: Long? = null,
   val createAlbumInitialPhotoIds: List<Long> = emptyList(),
   val showMergeDialog: MergeDialogMode? = null,
@@ -87,6 +91,8 @@ data class FolioUiState(
   val isVaultUnlocked: Boolean = true,
   val pinDialogMode: PinDialogMode? = null,
   val pinError: String? = null,
+  val themeMode: ThemeMode = ThemeMode.SYSTEM,
+  val customAccentHex: String? = null,
 ) {
   val currentScreen: AppScreen get() = screenStack.lastOrNull() ?: AppScreen.Home
 
@@ -106,6 +112,7 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
   private val database = FolioDatabase.getInstance(application)
   private val repository = GalleryRepository(database)
   private val vaultPrefs = application.getSharedPreferences("folio_vault_prefs", Context.MODE_PRIVATE)
+  private val themePrefs = application.getSharedPreferences("folio_theme_prefs", Context.MODE_PRIVATE)
 
   val library: StateFlow<GalleryLibraryState> = repository.libraryState
     .stateIn(
@@ -115,10 +122,16 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     )
 
   private val initialHasPin = vaultPrefs.getString("pin_hash", null) != null
+  private val initialThemeMode = themePrefs.getString("theme_mode", ThemeMode.SYSTEM.name)
+    ?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
+    ?: ThemeMode.SYSTEM
+  private val initialAccentHex = themePrefs.getString("custom_accent_hex", null)?.takeIf { it.isNotBlank() }
   private val _uiState = MutableStateFlow(
     FolioUiState(
       hasVaultPin = initialHasPin,
       isVaultUnlocked = !initialHasPin,
+      themeMode = initialThemeMode,
+      customAccentHex = initialAccentHex,
     )
   )
   val uiState: StateFlow<FolioUiState> = _uiState.asStateFlow()
@@ -201,6 +214,21 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
       }
       it.copy(photoGridColumns = next)
     }
+  }
+
+  fun setThemeMode(mode: ThemeMode) {
+    themePrefs.edit().putString("theme_mode", mode.name).apply()
+    _uiState.update { it.copy(themeMode = mode) }
+  }
+
+  fun setCustomAccentHex(hex: String?) {
+    val normalized = hex?.trim()?.uppercase()?.takeIf { it.isNotBlank() }
+    if (normalized == null) {
+      themePrefs.edit().remove("custom_accent_hex").apply()
+    } else {
+      themePrefs.edit().putString("custom_accent_hex", normalized).apply()
+    }
+    _uiState.update { it.copy(customAccentHex = normalized) }
   }
 
   fun enterMergeMode(initialTarget: SelectionTarget? = null) {
@@ -566,11 +594,13 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     }
   }
 
-  fun deletePhotos(photoIds: List<Long>) {
+  fun deletePhotos(photoIds: List<Long>, silent: Boolean = false) {
     viewModelScope.launch {
       repository.deletePhotos(photoIds)
       exitPhotoSelectMode()
-      _snackbarEvents.tryEmit(SnackbarEvent("Deleted ${photoIds.size} ${if (photoIds.size == 1) "photo" else "photos"}"))
+      if (!silent) {
+        _snackbarEvents.tryEmit(SnackbarEvent("Deleted ${photoIds.size} ${if (photoIds.size == 1) "photo" else "photos"}"))
+      }
     }
   }
 
@@ -606,13 +636,50 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     }
   }
 
-  // Unified Move Photos to Album (regular album, full team, sub-unit, or member album)
+  fun importDeviceFolder(
+    treeUri: Uri,
+    targetAlbumId: Long? = null,
+    markHidden: Boolean = false,
+    silent: Boolean = false,
+  ) {
+    viewModelScope.launch {
+      val result = repository.importDeviceFolder(
+        context = getApplication(),
+        treeUri = treeUri,
+        targetAlbumId = targetAlbumId,
+        markHidden = markHidden,
+      )
+      if (!silent) {
+        val msg = when {
+          result.addedIds.isNotEmpty() && result.skippedDuplicates > 0 ->
+            "Loaded ${result.addedIds.size} items (${result.skippedDuplicates} duplicates skipped)"
+          result.addedIds.isNotEmpty() ->
+            "Loaded ${result.addedIds.size} ${if (result.addedIds.size == 1) "item" else "items"} from folder"
+          result.skippedDuplicates > 0 ->
+            "All ${result.skippedDuplicates} items in folder already added"
+          else ->
+            "No photos or videos found in folder"
+        }
+        _snackbarEvents.tryEmit(SnackbarEvent(msg))
+      }
+    }
+  }
+
+  // Unified Move Photos to Album (regular album, full team, sub-unit, soloist, or member album)
   fun openCreateKpopGroupSheet() {
     _uiState.update { it.copy(showCreateKpopGroupSheet = true) }
   }
 
   fun closeCreateKpopGroupSheet() {
     _uiState.update { it.copy(showCreateKpopGroupSheet = false) }
+  }
+
+  fun openCreateSoloistSheet() {
+    _uiState.update { it.copy(showCreateSoloistSheet = true) }
+  }
+
+  fun closeCreateSoloistSheet() {
+    _uiState.update { it.copy(showCreateSoloistSheet = false) }
   }
 
   fun openMovePhotosToAlbumSheet(photoIds: List<Long>) {
@@ -629,15 +696,18 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     targetAlbumId: Long,
     albumLabel: String,
     markHidden: Boolean? = null,
+    silent: Boolean = false,
   ) {
     if (photoIds.isEmpty()) return
     viewModelScope.launch {
       repository.movePhotosToAlbum(photoIds, targetAlbumId, markHidden)
       closeMovePhotosToAlbumSheet()
       exitPhotoSelectMode()
-      val countText = "${photoIds.size} ${if (photoIds.size == 1) "photo" else "photos"}"
-      val msg = "Moved $countText to $albumLabel"
-      _snackbarEvents.tryEmit(SnackbarEvent(msg))
+      if (!silent) {
+        val countText = "${photoIds.size} ${if (photoIds.size == 1) "photo" else "photos"}"
+        val msg = "Moved $countText to $albumLabel"
+        _snackbarEvents.tryEmit(SnackbarEvent(msg))
+      }
     }
   }
 
@@ -689,6 +759,79 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { it.copy(screenStack = it.screenStack.dropLast(1).ifEmpty { listOf(AppScreen.Home) }) }
       }
       _snackbarEvents.tryEmit(SnackbarEvent("Group removed (photos kept on device)"))
+    }
+  }
+
+  fun createSoloist(
+    stageName: String,
+    fullName: String,
+    fandomName: String,
+    agency: String,
+    birthday: String,
+    mbti: String,
+    nationality: String,
+    notes: String,
+  ) {
+    if (stageName.isBlank()) return
+    viewModelScope.launch {
+      val id = repository.createSoloist(
+        stageName = stageName,
+        fullName = fullName,
+        fandomName = fandomName,
+        agency = agency,
+        birthday = birthday,
+        mbti = mbti,
+        nationality = nationality,
+        notes = notes,
+      )
+      closeCreateSoloistSheet()
+      _snackbarEvents.tryEmit(SnackbarEvent("Created \"${stageName.trim()}\""))
+      navigateTo(AppScreen.SoloistDetail(id))
+    }
+  }
+
+  fun updateSoloist(
+    soloistId: Long,
+    stageName: String,
+    fullName: String,
+    fandomName: String,
+    agency: String,
+    birthday: String,
+    mbti: String,
+    nationality: String,
+    notes: String,
+  ) {
+    viewModelScope.launch {
+      repository.updateSoloist(
+        soloistId = soloistId,
+        stageName = stageName,
+        fullName = fullName,
+        fandomName = fandomName,
+        agency = agency,
+        birthday = birthday,
+        mbti = mbti,
+        nationality = nationality,
+        notes = notes,
+      )
+      _snackbarEvents.tryEmit(SnackbarEvent("Saved \"${stageName.trim()}\""))
+    }
+  }
+
+  fun deleteSoloist(soloistId: Long, navigateBackAfter: Boolean = false) {
+    viewModelScope.launch {
+      repository.deleteKpopGroup(soloistId)
+      if (navigateBackAfter) {
+        _uiState.update { it.copy(screenStack = it.screenStack.dropLast(1).ifEmpty { listOf(AppScreen.Home) }) }
+      }
+      _snackbarEvents.tryEmit(SnackbarEvent("Soloist removed (photos kept on device)"))
+    }
+  }
+
+  fun reorderSoloists(orderedSoloistIds: List<Long>) {
+    if (orderedSoloistIds.size < 2) return
+    _uiState.update { it.copy(albumSortOrder = AlbumSortOrder.MANUAL) }
+    viewModelScope.launch {
+      repository.reorderKpopGroups(orderedSoloistIds)
     }
   }
 
@@ -820,17 +963,19 @@ class GalleryViewModel(application: Application) : AndroidViewModel(application)
     }
   }
 
-  fun setPhotosHidden(photoIds: List<Long>, hidden: Boolean) {
+  fun setPhotosHidden(photoIds: List<Long>, hidden: Boolean, silent: Boolean = false) {
     if (photoIds.isEmpty()) return
     viewModelScope.launch {
       repository.setPhotosHidden(photoIds, hidden)
       exitPhotoSelectMode()
-      val msg = if (hidden) {
-        "Hidden ${photoIds.size} ${if (photoIds.size == 1) "photo" else "photos"}"
-      } else {
-        "Restored ${photoIds.size} ${if (photoIds.size == 1) "photo" else "photos"} to album"
+      if (!silent) {
+        val msg = if (hidden) {
+          "Hidden ${photoIds.size} ${if (photoIds.size == 1) "photo" else "photos"}"
+        } else {
+          "Restored ${photoIds.size} ${if (photoIds.size == 1) "photo" else "photos"} to album"
+        }
+        _snackbarEvents.tryEmit(SnackbarEvent(msg))
       }
-      _snackbarEvents.tryEmit(SnackbarEvent(msg))
     }
   }
 

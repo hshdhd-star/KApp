@@ -57,6 +57,7 @@ import com.example.ui.PinDialogMode
 import com.example.ui.components.CreateKpopGroupSheet
 import com.example.ui.components.MovePhotosToAlbumSheet
 import com.example.ui.components.VaultPinDialog
+import com.example.ui.screens.CreateSoloistSheet
 import com.example.ui.screens.GroupsScreen
 import com.example.ui.screens.HiddenVaultScreen
 import com.example.ui.screens.KpopGroupDetailScreen
@@ -64,6 +65,8 @@ import com.example.ui.screens.KpopMemberDetailScreen
 import com.example.ui.screens.KpopSubUnitDetailScreen
 import com.example.ui.screens.OrganizeScreen
 import com.example.ui.screens.PhotoViewerScreen
+import com.example.ui.screens.SoloistDetailScreen
+import com.example.ui.screens.SoloistsScreen
 import com.example.ui.screens.StudioScreen
 import com.example.ui.theme.FolioTheme
 import kotlinx.coroutines.delay
@@ -100,13 +103,35 @@ private class LocalOnlyMediaContract : ActivityResultContract<Unit, List<Uri>>()
   }
 }
 
+/**
+ * Zero-permission Files folder picker using ACTION_OPEN_DOCUMENT_TREE so users
+ * can load an entire local folder of photos & videos at once.
+ */
+private class LocalFolderTreeContract : ActivityResultContract<Unit, Uri?>() {
+  override fun createIntent(context: Context, input: Unit): Intent {
+    return Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+      putExtra(Intent.EXTRA_LOCAL_ONLY, true)
+      addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+    }
+  }
+
+  override fun parseResult(resultCode: Int, intent: Intent?): Uri? {
+    return if (resultCode == Activity.RESULT_OK) intent?.data else null
+  }
+}
+
 class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
     setContent {
-      FolioTheme {
-        FolioApp()
+      val vm: GalleryViewModel = viewModel()
+      val uiState by vm.uiState.collectAsStateWithLifecycle()
+      FolioTheme(
+        themeMode = uiState.themeMode,
+        customAccentHex = uiState.customAccentHex,
+      ) {
+        FolioApp(viewModel = vm)
       }
     }
   }
@@ -176,6 +201,22 @@ fun FolioApp(viewModel: GalleryViewModel = viewModel()) {
     pendingCallback = null
   }
 
+  val localFolderPickerLauncher = rememberLauncherForActivityResult(
+    contract = LocalFolderTreeContract(),
+  ) { treeUri ->
+    if (treeUri != null) {
+      viewModel.importDeviceFolder(
+        treeUri = treeUri,
+        targetAlbumId = pendingAlbumId,
+        markHidden = pendingHidden,
+        silent = uiState.currentScreen is AppScreen.Home && uiState.activeTab == MainTab.ORGANIZE,
+      )
+    }
+    pendingAlbumId = null
+    pendingHidden = false
+    pendingCallback = null
+  }
+
   fun openLocalDeviceMedia(
     targetAlbumId: Long? = null,
     markHidden: Boolean = false,
@@ -185,6 +226,16 @@ fun FolioApp(viewModel: GalleryViewModel = viewModel()) {
     pendingHidden = markHidden
     pendingCallback = onLoaded
     localMediaPickerLauncher.launch(Unit)
+  }
+
+  fun openLocalFolderFromFiles(
+    targetAlbumId: Long? = null,
+    markHidden: Boolean = false,
+  ) {
+    pendingAlbumId = targetAlbumId
+    pendingHidden = markHidden
+    pendingCallback = null
+    localFolderPickerLauncher.launch(Unit)
   }
 
   LaunchedEffect(Unit) {
@@ -277,16 +328,35 @@ fun FolioApp(viewModel: GalleryViewModel = viewModel()) {
                         },
                         onCreateKpopGroup = { viewModel.openCreateKpopGroupSheet() },
                         onLoadLocalPhotos = { openLocalDeviceMedia() },
+                        onLoadFolderFromFiles = { openLocalFolderFromFiles() },
                         onReorderGroups = viewModel::reorderKpopGroups,
+                      )
+                      MainTab.SOLOISTS -> SoloistsScreen(
+                        library = library,
+                        uiState = uiState,
+                        columns = groupColumns,
+                        onSelectSort = viewModel::setAlbumSortOrder,
+                        onToggleSearch = viewModel::setSearchActive,
+                        onSearchQueryChange = viewModel::updateSearchQuery,
+                        onOpenSoloist = { sId -> viewModel.navigateTo(AppScreen.SoloistDetail(sId)) },
+                        onOpenHiddenVault = {
+                          openVaultAfterUnlock = uiState.hasVaultPin && !uiState.isVaultUnlocked
+                          viewModel.requestOpenHiddenVault()
+                        },
+                        onCreateSoloist = { viewModel.openCreateSoloistSheet() },
+                        onLoadLocalPhotos = { openLocalDeviceMedia() },
+                        onLoadFolderFromFiles = { openLocalFolderFromFiles() },
+                        onReorderSoloists = viewModel::reorderSoloists,
                       )
                       MainTab.ORGANIZE -> OrganizeScreen(
                         library = library,
                         onImportFromDevice = { targetAlbumId -> openLocalDeviceMedia(targetAlbumId = targetAlbumId) },
+                        onLoadFolderFromFiles = { targetAlbumId -> openLocalFolderFromFiles(targetAlbumId = targetAlbumId) },
                         onOpenPhoto = { ids, idx ->
                           viewModel.navigateTo(AppScreen.PhotoViewer(ids, idx))
                         },
                         onQuickMovePhotos = { ids, targetAlbumId, label ->
-                          viewModel.movePhotosToAlbum(ids, targetAlbumId, label)
+                          viewModel.movePhotosToAlbum(ids, targetAlbumId, label, silent = true)
                         },
                         onOpenMoveSheet = viewModel::openMovePhotosToAlbumSheet,
                         onCreateNewAlbumWithPhotos = { _ -> viewModel.openCreateKpopGroupSheet() },
@@ -296,11 +366,15 @@ fun FolioApp(viewModel: GalleryViewModel = viewModel()) {
                         onRenameBatchFolder = viewModel::renameBatchFolder,
                         onDeleteBatchFolder = viewModel::deleteBatchFolder,
                         onToggleFavorite = viewModel::toggleFavorite,
-                        onHidePhotos = { ids -> viewModel.setPhotosHidden(ids, true) },
-                        onDeletePhotos = viewModel::deletePhotos,
+                        onHidePhotos = { ids -> viewModel.setPhotosHidden(ids, true, silent = true) },
+                        onDeletePhotos = { ids -> viewModel.deletePhotos(ids, silent = true) },
                       )
                       MainTab.STUDIO -> StudioScreen(
                         library = library,
+                        themeMode = uiState.themeMode,
+                        customAccentHex = uiState.customAccentHex,
+                        onSelectThemeMode = viewModel::setThemeMode,
+                        onSelectCustomAccentHex = viewModel::setCustomAccentHex,
                         onStartOrganizing = {
                           coroutineScope.launch {
                             pagerState.animateScrollToPage(MainTab.ORGANIZE.ordinal)
@@ -310,9 +384,11 @@ fun FolioApp(viewModel: GalleryViewModel = viewModel()) {
                           viewModel.navigateTo(AppScreen.PhotoViewer(ids, idx))
                         },
                         onOpenKpopGroup = { gId -> viewModel.navigateTo(AppScreen.KpopGroupDetail(gId)) },
+                        onOpenSoloist = { sId -> viewModel.navigateTo(AppScreen.SoloistDetail(sId)) },
                         onOpenMember = { mId -> viewModel.navigateTo(AppScreen.KpopMemberDetail(mId)) },
                         onCreateKpopGroup = { viewModel.openCreateKpopGroupSheet() },
                         onLoadLocalPhotos = { openLocalDeviceMedia() },
+                        onLoadFolderFromFiles = { openLocalFolderFromFiles() },
                         onOpenHiddenVault = {
                           openVaultAfterUnlock = uiState.hasVaultPin && !uiState.isVaultUnlocked
                           viewModel.requestOpenHiddenVault()
@@ -441,6 +517,68 @@ fun FolioApp(viewModel: GalleryViewModel = viewModel()) {
                   )
                 } else {
                   LaunchedEffect(screen.groupId) { viewModel.navigateBack() }
+                }
+              }
+              is AppScreen.SoloistDetail -> {
+                val soloist = library.soloists.firstOrNull { it.id == screen.soloistId }
+                if (soloist != null) {
+                  SoloistDetailScreen(
+                    soloist = soloist,
+                    allVisiblePhotos = library.allPhotos,
+                    hasVaultPin = uiState.hasVaultPin,
+                    isVaultUnlocked = uiState.isVaultUnlocked,
+                    onRequestUnlockVault = {
+                      openVaultAfterUnlock = false
+                      viewModel.openPinDialog(PinDialogMode.Unlock)
+                    },
+                    onBack = { viewModel.navigateBack() },
+                    onOpenPhoto = { ids, idx, aId, isHidden ->
+                      viewModel.navigateTo(
+                        AppScreen.PhotoViewer(
+                          photoIds = ids,
+                          initialIndex = idx,
+                          albumId = aId,
+                          kpopGroupId = soloist.id,
+                          isHiddenContext = isHidden,
+                        )
+                      )
+                    },
+                    onImportToAlbum = { aId, markHidden ->
+                      openLocalDeviceMedia(targetAlbumId = aId, markHidden = markHidden)
+                    },
+                    onLoadFolderToAlbum = { aId, markHidden ->
+                      openLocalFolderFromFiles(targetAlbumId = aId, markHidden = markHidden)
+                    },
+                    onMovePhotosSheet = viewModel::openMovePhotosToAlbumSheet,
+                    onSetBannerCover = { photoId ->
+                      viewModel.setKpopGroupCover(soloist.id, photoId)
+                    },
+                    onPickDeviceBannerCover = {
+                      openLocalDeviceMedia(
+                        targetAlbumId = soloist.teamAlbumId,
+                        onLoaded = { ids ->
+                          ids.firstOrNull()?.let { viewModel.setKpopGroupCover(soloist.id, it) }
+                        },
+                      )
+                    },
+                    onUpdateSoloist = { stage, full, fandom, agency, birthday, mbti, nationality, notes ->
+                      viewModel.updateSoloist(
+                        soloistId = soloist.id,
+                        stageName = stage,
+                        fullName = full,
+                        fandomName = fandom,
+                        agency = agency,
+                        birthday = birthday,
+                        mbti = mbti,
+                        nationality = nationality,
+                        notes = notes,
+                      )
+                    },
+                    onDeleteSoloist = { viewModel.deleteSoloist(soloist.id, navigateBackAfter = true) },
+                    onSetPhotosHidden = viewModel::setPhotosHidden,
+                  )
+                } else {
+                  LaunchedEffect(screen.soloistId) { viewModel.navigateBack() }
                 }
               }
               is AppScreen.KpopMemberDetail -> {
@@ -585,10 +723,12 @@ fun FolioApp(viewModel: GalleryViewModel = viewModel()) {
   }
 
   uiState.movePhotoIdsToAlbum?.let { photoIds ->
+    val suppressSnackbar = uiState.currentScreen is AppScreen.Home && uiState.activeTab == MainTab.ORGANIZE
     MovePhotosToAlbumSheet(
       photoCount = photoIds.size,
       kpopGroups = library.kpopGroups,
       regularAlbums = emptyList(),
+      soloists = library.soloists,
       onDismiss = viewModel::closeMovePhotosToAlbumSheet,
       onMoveToAlbum = { aId, label, hideOnMove ->
         viewModel.movePhotosToAlbum(
@@ -596,6 +736,7 @@ fun FolioApp(viewModel: GalleryViewModel = viewModel()) {
           targetAlbumId = aId,
           albumLabel = label,
           markHidden = if (hideOnMove) true else null,
+          silent = suppressSnackbar,
         )
       },
       onCreateNewAlbum = { viewModel.openCreateKpopGroupSheet() },
@@ -609,6 +750,15 @@ fun FolioApp(viewModel: GalleryViewModel = viewModel()) {
       onCreate = { name, fandom, agency, accent, rawMembers ->
         viewModel.createKpopGroup(name, fandom, agency, accent, rawMembers)
         viewModel.closeCreateKpopGroupSheet()
+      },
+    )
+  }
+
+  if (uiState.showCreateSoloistSheet) {
+    CreateSoloistSheet(
+      onDismiss = viewModel::closeCreateSoloistSheet,
+      onCreate = { stage, full, fandom, agency, birthday, mbti, nationality, notes ->
+        viewModel.createSoloist(stage, full, fandom, agency, birthday, mbti, nationality, notes)
       },
     )
   }

@@ -32,6 +32,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -51,6 +52,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PhotoLibrary
@@ -98,9 +100,12 @@ import androidx.compose.ui.unit.dp
 import com.example.data.GalleryLibraryState
 import com.example.data.PhotoEntity
 import com.example.data.PhotoSortOrder
+import com.example.data.isVideoMedia
 import com.example.data.sortPhotosByOrder
+import com.example.ui.components.MutedVideoPreview
 import com.example.ui.components.PhotoThumbnail
 import com.example.ui.components.SelectionCircleBadge
+import com.example.ui.components.rememberActiveVideoPreviewIds
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -108,6 +113,7 @@ import java.util.Locale
 private enum class OrganizeTargetFilter(val label: String) {
   ALL("All"),
   GROUPS("Groups"),
+  SOLOISTS("Soloists"),
   MEMBERS("Members"),
 }
 
@@ -142,6 +148,7 @@ private data class OrganizeDestination(
   val coverPhoto: PhotoEntity?,
   val groupId: Long? = null,
   val isGroupLevel: Boolean = false,
+  val isSoloist: Boolean = false,
   val isMember: Boolean = false,
 )
 
@@ -161,6 +168,7 @@ private fun parseSavedPhotoSort(saved: String?): PhotoSortOrder = when (saved) {
 fun OrganizeScreen(
   library: GalleryLibraryState,
   onImportFromDevice: (targetAlbumId: Long?) -> Unit,
+  onLoadFolderFromFiles: (targetAlbumId: Long?) -> Unit,
   onOpenPhoto: (photoIds: List<Long>, index: Int) -> Unit,
   onQuickMovePhotos: (photoIds: List<Long>, targetAlbumId: Long, albumLabel: String) -> Unit,
   onOpenMoveSheet: (photoIds: List<Long>) -> Unit,
@@ -286,7 +294,7 @@ fun OrganizeScreen(
     }
   }
 
-  val rawDestinations = remember(library.kpopGroups) {
+  val rawDestinations = remember(library.kpopGroups, library.soloists) {
     buildList {
       library.kpopGroups.forEach { group ->
         group.teamAlbumId?.let { aId ->
@@ -316,6 +324,20 @@ fun OrganizeScreen(
           }
         }
       }
+      library.soloists.forEach { soloist ->
+        soloist.teamAlbumId?.let { aId ->
+          add(
+            OrganizeDestination(
+              albumId = aId,
+              label = soloist.name,
+              sublabel = "Soloist",
+              coverPhoto = soloist.coverPhoto ?: soloist.teamVisiblePhotos.firstOrNull(),
+              groupId = soloist.id,
+              isSoloist = true,
+            )
+          )
+        }
+      }
     }
   }
 
@@ -331,6 +353,7 @@ fun OrganizeScreen(
     when (targetFilter) {
       OrganizeTargetFilter.ALL -> orderedAllDestinations
       OrganizeTargetFilter.GROUPS -> orderedAllDestinations.filter { it.isGroupLevel }
+      OrganizeTargetFilter.SOLOISTS -> orderedAllDestinations.filter { it.isSoloist }
       OrganizeTargetFilter.MEMBERS -> orderedAllDestinations.filter { dest ->
         dest.isMember && (selectedMemberGroupId == null || dest.groupId == selectedMemberGroupId)
       }
@@ -438,6 +461,14 @@ fun OrganizeScreen(
                     },
                   )
                   DropdownMenuItem(
+                    text = { Text("Load folder to batch") },
+                    leadingIcon = { Icon(Icons.Rounded.FolderOpen, null) },
+                    onClick = {
+                      showMoreMenu = false
+                      onLoadFolderFromFiles(activeCustomBatch.albumId)
+                    },
+                  )
+                  DropdownMenuItem(
                     text = { Text("Rename batch") },
                     leadingIcon = { Icon(Icons.Rounded.Edit, null) },
                     onClick = {
@@ -469,6 +500,14 @@ fun OrganizeScreen(
                     onClick = {
                       showMoreMenu = false
                       onImportFromDevice(null)
+                    },
+                  )
+                  DropdownMenuItem(
+                    text = { Text("Load folder from Files") },
+                    leadingIcon = { Icon(Icons.Rounded.FolderOpen, null) },
+                    onClick = {
+                      showMoreMenu = false
+                      onLoadFolderFromFiles(null)
                     },
                   )
                 }
@@ -661,19 +700,23 @@ fun OrganizeScreen(
           horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically,
         ) {
-          SingleChoiceSegmentedButtonRow {
-            OrganizeTargetFilter.entries.forEachIndexed { idx, option ->
-              SegmentedButton(
+          LazyRow(
+            modifier = Modifier
+              .weight(1f)
+              .padding(end = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            items(OrganizeTargetFilter.entries) { option ->
+              FilterChip(
                 selected = targetFilter == option,
                 onClick = {
                   targetFilter = option
                   if (option != OrganizeTargetFilter.MEMBERS) selectedMemberGroupId = null
                 },
-                shape = SegmentedButtonDefaults.itemShape(idx, OrganizeTargetFilter.entries.size),
+                label = { Text(option.label, maxLines = 1, softWrap = false) },
                 modifier = Modifier.testTag("organize_target_${option.name.lowercase()}"),
-              ) {
-                Text(option.label, maxLines = 1, style = MaterialTheme.typography.labelMedium)
-              }
+              )
             }
           }
 
@@ -828,12 +871,22 @@ fun OrganizeScreen(
                       .clickable { onOpenPhoto(flatIds, safeIndex) }
                       .testTag("organize_current_photo"),
                   ) {
-                    PhotoThumbnail(
-                      photo = photo,
-                      contentDescription = photo.title,
-                      contentScale = ContentScale.Crop,
-                      modifier = Modifier.fillMaxSize(),
-                    )
+                    if (photo.isVideoMedia()) {
+                      MutedVideoPreview(
+                        photo = photo,
+                        playPreview = true,
+                        contentDescription = photo.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                      )
+                    } else {
+                      PhotoThumbnail(
+                        photo = photo,
+                        contentDescription = photo.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                      )
+                    }
                     Surface(
                       shape = RoundedCornerShape(10.dp),
                       color = Color.Black.copy(alpha = 0.5f),
@@ -909,6 +962,7 @@ fun OrganizeScreen(
                   text = when (targetFilter) {
                     OrganizeTargetFilter.ALL -> "Move to"
                     OrganizeTargetFilter.GROUPS -> "Move to group"
+                    OrganizeTargetFilter.SOLOISTS -> "Move to soloist"
                     OrganizeTargetFilter.MEMBERS -> "Move to member"
                   },
                   style = MaterialTheme.typography.titleSmall,
@@ -937,8 +991,9 @@ fun OrganizeScreen(
                   Text(
                     text = when (targetFilter) {
                       OrganizeTargetFilter.MEMBERS -> "No members yet. Add members inside a group from Groups."
+                      OrganizeTargetFilter.SOLOISTS -> "No soloists yet. Create one from the Soloists tab."
                       OrganizeTargetFilter.GROUPS -> "No K-pop groups yet. Create one from the Groups tab."
-                      OrganizeTargetFilter.ALL -> "No K-pop groups yet. Create one from the Groups tab."
+                      OrganizeTargetFilter.ALL -> "No groups or soloists yet. Create one first."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -979,7 +1034,11 @@ fun OrganizeScreen(
             }
           }
         } else {
+          val organizeGridState = rememberLazyGridState()
+          val activeOrganizeVideoIds by rememberActiveVideoPreviewIds(organizeGridState, sourcePhotos, maxConcurrent = 4)
+
           LazyVerticalGrid(
+            state = organizeGridState,
             columns = GridCells.Fixed(3),
             contentPadding = PaddingValues(
               start = 14.dp,
@@ -1021,7 +1080,16 @@ fun OrganizeScreen(
                     },
                   ),
               ) {
-                PhotoThumbnail(photo = photo, contentDescription = photo.title)
+                if (photo.isVideoMedia() && photo.id in activeOrganizeVideoIds) {
+                  MutedVideoPreview(
+                    photo = photo,
+                    playPreview = true,
+                    contentDescription = photo.title,
+                    modifier = Modifier.fillMaxSize(),
+                  )
+                } else {
+                  PhotoThumbnail(photo = photo, contentDescription = photo.title)
+                }
                 if (selectedPhotoIds.isNotEmpty()) {
                   SelectionCircleBadge(
                     order = if (selected) 0 else null,
