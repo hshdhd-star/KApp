@@ -3,11 +3,13 @@ name: Build Android APK
 on:
   push:
     tags:
-      - 'v*' # Triggers whenever you create a release tag like v1.0.0
-  workflow_dispatch: # Also lets you run it manually from the Actions tab
+      - 'v*'
+  release:
+    types: [published]
+  workflow_dispatch:
 
 permissions:
-  contents: write # Required so GitHub can upload the APK to your Release
+  contents: write
 
 jobs:
   build:
@@ -23,17 +25,16 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Grant execute permission for gradlew
-        run: chmod +x gradlew
+      - name: Generate Debug Keystore and Build APK
+        run: |
+          mkdir -p app
+          keytool -genkey -v -keystore "$GITHUB_WORKSPACE/app/debug.keystore" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          ls -la "$GITHUB_WORKSPACE/app/debug.keystore"
+          chmod +x gradlew
+          ./gradlew assembleDebug
 
-      - name: Generate Debug Keystore
-        run: keytool -genkey -v -keystore app/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
-
-      - name: Build Debug APK
-        run: ./gradlew assembleDebug
-        
       - name: Upload APK to Release
-        if: startsWith(github.ref, 'refs/tags/')
+        if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'release'
         uses: softprops/action-gh-release@v2
         with:
           files: app/build/outputs/apk/debug/app-debug.apk
